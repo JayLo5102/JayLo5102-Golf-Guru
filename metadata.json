@@ -1,0 +1,6 @@
+{
+  "name": "Golf-Guru",
+  "description": "Persönliches Golf-Dashboard für Training, Technik-Videos, Wedge-Matrix und Handicap-Entwicklung.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
