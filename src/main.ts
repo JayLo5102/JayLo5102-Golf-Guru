@@ -16,6 +16,7 @@ interface GolfVideo {
   subcategory: string;
   url: string;
   pinned: boolean;
+  isTopLevel: boolean;
   tags: string[];
   notes: string;
   analysis: VideoAnalysisItem[];
@@ -87,7 +88,7 @@ const STORAGE_KEY = 'golf_guru_data_v1';
 
 const VIDEO_CATEGORIES = [
   'Basics',
-  'Course Management',
+  'CM',
   'Driver',
   'Eisen',
   'Wedges',
@@ -117,6 +118,7 @@ function createDefaultData(): GolfGuruState {
         subcategory: 'Downswing',
         url: 'https://www.youtube.com/watch?v=xQ6vP0wJ0uQ',
         pinned: true,
+        isTopLevel: true,
         tags: ['Hüfte', 'Länge'],
         notes: 'Gewicht früh auf die linke Seite. Drill mit Alignment-Stick an der Hüfte, 10 Probeschwünge vor jeder Serie.',
         analysis: [
@@ -132,6 +134,7 @@ function createDefaultData(): GolfGuruState {
         subcategory: 'Griff',
         url: 'https://www.youtube.com/watch?v=9x5rP2eK0mY',
         pinned: false,
+        isTopLevel: true,
         tags: ['Griffdruck'],
         notes: 'Zwei bis drei Knöchel der linken Hand sichtbar. Griffdruck 4 von 10.',
         analysis: [],
@@ -144,6 +147,7 @@ function createDefaultData(): GolfGuruState {
         subcategory: 'Chippen',
         url: 'https://www.youtube.com/watch?v=3vT8m4L1kQw',
         pinned: true,
+        isTopLevel: true,
         tags: ['Eisen 8', 'Landepunkt'],
         notes: 'Ball rechts der Mitte, Hände vorn, Putt-Bewegung. Landepunkt 1 m auf dem Grün anvisieren.',
         analysis: [
@@ -159,6 +163,7 @@ function createDefaultData(): GolfGuruState {
         subcategory: 'Putting',
         url: 'https://www.youtube.com/watch?v=7yK2n9R4pLs',
         pinned: false,
+        isTopLevel: true,
         tags: ['Tempo', 'Leiter-Drill'],
         notes: 'Rückschwung und Durchschwung im gleichen Rhythmus halten. Blick kurz aufs Ziel vor dem Putt.',
         analysis: [{ time: '1:10', text: 'Leiter-Drill Setup von 1 bis 4 Metern' }],
@@ -171,6 +176,7 @@ function createDefaultData(): GolfGuruState {
         subcategory: 'Pitchen',
         url: 'https://www.youtube.com/watch?v=5mN8q1W6zXc',
         pinned: false,
+        isTopLevel: true,
         tags: ['Bounce', '56°'],
         notes: 'Schlägerblatt neutral bis leicht offen, Körper dreht gleichmäßig durch den Ball.',
         analysis: [{ time: '0:55', text: 'Wie der Bounce des Wedges arbeitet' }],
@@ -179,10 +185,11 @@ function createDefaultData(): GolfGuruState {
         id: 'vid-6',
         title: 'Par-5-Strategie: Clever vorlegen statt Risiko',
         pro: 'Tobias Weber',
-        category: 'Course Management',
-        subcategory: 'Taktik',
+        category: 'CM',
+        subcategory: 'Spielstrategie',
         url: 'https://www.youtube.com/watch?v=2bH4k8P9vNr',
         pinned: false,
+        isTopLevel: true,
         tags: ['Lieblingsdistanz', 'Score'],
         notes: 'Immer auf meine sichere 85-m-Marke vorlegen (PW Halb oder 52° Dreiviertel), niemals ins Fairwaybunker-Risiko.',
         analysis: [{ time: '1:30', text: 'Streuung von Holz 3 vs. Hybrid 4' }],
@@ -262,10 +269,8 @@ function createDefaultData(): GolfGuruState {
 // =========================================================================
 let state: GolfGuruState = createDefaultData();
 let currentView: ViewId = 'overview';
-let videoFilter = 'Alle';
+let videoFilter = 'Top-Level';
 let videoSearch = '';
-const expandedVideoNotes: Record<string, boolean> = {};
-const expandedVideoAnalysis: Record<string, boolean> = {};
 
 let currentUser: User | null = null;
 let isLocalFallbackMode = false;
@@ -313,13 +318,32 @@ function isValidStateShape(obj: unknown): obj is GolfGuruState {
   );
 }
 
+function isVideoTopLevel(v: GolfVideo): boolean {
+  return v.isTopLevel !== false;
+}
+
+function normalizeState(snapshot: GolfGuruState): GolfGuruState {
+  return {
+    ...snapshot,
+    videos: snapshot.videos.map((v) => ({
+      ...v,
+      category: v.category === 'Course Management' ? 'CM' : v.category,
+      subcategory:
+        v.subcategory === 'Taktik' || v.subcategory === 'Platzstrategie'
+          ? 'Spielstrategie'
+          : v.subcategory,
+      isTopLevel: v.isTopLevel !== false,
+    })),
+  };
+}
+
 function loadLocalCache(): GolfGuruState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createDefaultData();
     const parsed: unknown = JSON.parse(raw);
     if (!isValidStateShape(parsed)) return createDefaultData();
-    return parsed;
+    return normalizeState(parsed);
   } catch {
     return createDefaultData();
   }
@@ -446,7 +470,7 @@ async function loadCloudState(user: User): Promise<void> {
       writeLocalCache(initial);
       await pushStateToSupabase(user.id, initial);
     } else {
-      state = row.data;
+      state = normalizeState(row.data);
       writeLocalCache(state);
       setSyncStatus('synced');
     }
@@ -744,21 +768,95 @@ function safeExternalUrl(url: string): string {
 
 function extractYouTubeId(url: string): string | null {
   if (!url) return null;
+  const trimmed = url.trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
+    return trimmed;
+  }
   try {
-    const u = new URL(url.trim());
+    const u = new URL(trimmed);
+    let candidate: string | null = null;
     if (u.hostname.includes('youtu.be')) {
-      return u.pathname.replace('/', '').split('/')[0] || null;
+      candidate = u.pathname.replace(/^\/+/, '').split('/')[0] || null;
+    } else if (u.searchParams.get('v')) {
+      candidate = u.searchParams.get('v');
+    } else {
+      const shorts = u.pathname.match(/\/shorts\/([^/?#]+)/);
+      const embed = u.pathname.match(/\/embed\/([^/?#]+)/);
+      const live = u.pathname.match(/\/live\/([^/?#]+)/);
+      candidate = shorts?.[1] || embed?.[1] || live?.[1] || null;
     }
-    const v = u.searchParams.get('v');
-    if (v) return v;
-    const shorts = u.pathname.match(/\/shorts\/([^/?]+)/);
-    if (shorts) return shorts[1];
-    const embed = u.pathname.match(/\/embed\/([^/?]+)/);
-    if (embed) return embed[1];
+    if (candidate && /^[a-zA-Z0-9_-]{6,20}$/.test(candidate)) {
+      return candidate;
+    }
   } catch {
     // ignore
   }
   return null;
+}
+
+function getYouTubeWatchUrl(url: string, startSeconds = 0): string {
+  const ytId = extractYouTubeId(url);
+  if (ytId) {
+    const base = `https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}`;
+    return startSeconds > 0 ? `${base}&t=${Math.floor(startSeconds)}s` : base;
+  }
+  return safeExternalUrl(url);
+}
+
+function timestampToSeconds(ts: string): number {
+  const clean = ts.replace(/[\[\]\s]/g, '');
+  const parts = clean.split(':').map((n) => parseInt(n, 10));
+  if (parts.some((n) => isNaN(n) || n < 0)) return 0;
+  if (parts.length === 2) {
+    return parts[0] * 60 + parts[1];
+  }
+  if (parts.length === 3) {
+    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  return 0;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function highlightText(text: string, query: string): string {
+  const raw = text || '';
+  const q = query.trim();
+  if (!q) return escapeHtml(raw);
+  const regex = new RegExp(`(${escapeRegExp(q)})`, 'gi');
+  const parts = raw.split(regex);
+  return parts
+    .map((part, idx) =>
+      idx % 2 === 1
+        ? `<mark class="bg-yellow-200 text-gray-900 rounded px-0.5">${escapeHtml(part)}</mark>`
+        : escapeHtml(part)
+    )
+    .join('');
+}
+
+function renderTextWithClickableTimestamps(text: string, videoId: string, query: string): string {
+  const raw = text || '';
+  const tsRegex = /(\[?(?:\d{1,2}:)?\d{1,2}:\d{2}\]?)/g;
+  let result = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tsRegex.exec(raw)) !== null) {
+    if (match.index > lastIndex) {
+      result += highlightText(raw.slice(lastIndex, match.index), query);
+    }
+    const token = match[1];
+    const cleanLabel = token.replace(/^\[|\]$/g, '');
+    const seconds = timestampToSeconds(cleanLabel);
+    result += `<button type="button" onclick="openVideoPlayerModal('${videoId}', ${seconds})" title="Ab ${escapeHtml(cleanLabel)} in der App abspielen" class="inline-flex items-center font-mono font-semibold text-[11px] text-sky-900 bg-white hover:bg-sky-100 border border-sky-200 px-1.5 py-0.5 rounded-md tabular-nums transition-ui align-baseline cursor-pointer">${highlightText(cleanLabel, query)}</button>`;
+    lastIndex = tsRegex.lastIndex;
+  }
+
+  if (lastIndex < raw.length) {
+    result += highlightText(raw.slice(lastIndex), query);
+  }
+  return result;
 }
 
 function formatGermanNumber(num: number, decimals = 1): string {
@@ -1470,42 +1568,44 @@ function renderOverviewView(): string {
 }
 
 function renderVideosView(): string {
-  const pinnedCount = state.videos.filter((v) => v.pinned).length;
+  const topLevelCount = state.videos.filter((v) => isVideoTopLevel(v)).length;
+  const secondLevelCount = state.videos.filter((v) => !isVideoTopLevel(v)).length;
+  const pinnedCount = state.videos.filter((v) => v.pinned && isVideoTopLevel(v)).length;
   const catCounts: Record<string, number> = {};
   VIDEO_CATEGORIES.forEach((c) => (catCounts[c] = 0));
   state.videos.forEach((v) => {
-    catCounts[v.category] = (catCounts[v.category] || 0) + 1;
+    if (isVideoTopLevel(v)) {
+      catCounts[v.category] = (catCounts[v.category] || 0) + 1;
+    }
   });
 
   const filterButtons = [
-    { key: 'Alle', label: 'Alle', count: state.videos.length, icon: null as string | null },
-    { key: 'Range Fokus', label: 'Range Fokus', count: pinnedCount, icon: 'pin' },
+    { key: 'Top-Level', label: 'Top-Level', count: topLevelCount, icon: 'star' as string | null },
+    { key: 'Second Level', label: 'Second Level', count: secondLevelCount, icon: null as string | null },
+    { key: 'Range Fokus', label: 'Range Fokus', count: pinnedCount, icon: 'pin' as string | null },
     ...VIDEO_CATEGORIES.map((c) => ({ key: c, label: c, count: catCounts[c] || 0, icon: null as string | null })),
   ];
 
   const q = videoSearch.trim().toLowerCase();
   const filteredVideos = state.videos.filter((v) => {
-    const matchesFilter =
-      videoFilter === 'Alle'
-        ? true
-        : videoFilter === 'Range Fokus'
-        ? v.pinned
-        : v.category === videoFilter;
+    if (q) {
+      const haystack = [
+        v.title,
+        v.pro,
+        v.category,
+        v.subcategory,
+        v.notes,
+        ...(v.analysis || []).map((a) => `${a.time} ${a.text}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    }
 
-    if (!matchesFilter) return false;
-    if (!q) return true;
-    const haystack = [
-      v.title,
-      v.pro,
-      v.category,
-      v.subcategory,
-      v.notes,
-      ...(v.tags || []),
-      ...(v.analysis || []).map((a) => `${a.time} ${a.text}`),
-    ]
-      .join(' ')
-      .toLowerCase();
-    return haystack.includes(q);
+    if (videoFilter === 'Top-Level') return isVideoTopLevel(v);
+    if (videoFilter === 'Second Level') return !isVideoTopLevel(v);
+    if (videoFilter === 'Range Fokus') return v.pinned && isVideoTopLevel(v);
+    return v.category === videoFilter && isVideoTopLevel(v);
   });
 
   return `
@@ -1529,6 +1629,7 @@ function renderVideosView(): string {
         <div class="relative">
           <i data-lucide="search" class="w-4 h-4 text-muted absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"></i>
           <input
+            id="video-search-input"
             type="search"
             value="${escapeHtml(videoSearch)}"
             oninput="handleVideoSearch(this.value)"
@@ -1542,6 +1643,16 @@ function renderVideosView(): string {
           ${filterButtons
             .map((fb) => {
               const active = fb.key === videoFilter;
+              const iconClass =
+                fb.icon === 'star'
+                  ? active
+                    ? 'text-amber-300 fill-amber-300'
+                    : 'text-amber-500 fill-amber-500'
+                  : fb.icon === 'pin'
+                  ? active
+                    ? 'text-white'
+                    : 'text-red-600'
+                  : '';
               return `
                 <button
                   type="button"
@@ -1552,7 +1663,7 @@ function renderVideosView(): string {
                       : 'bg-surface text-charcoal border-gray-200 hover:bg-mint/50 hover:border-forest/30'
                   }"
                 >
-                  ${fb.icon ? `<i data-lucide="${fb.icon}" class="w-3.5 h-3.5 ${active ? 'text-white' : 'text-red-600'}"></i>` : ''}
+                  ${fb.icon ? `<i data-lucide="${fb.icon}" class="w-3.5 h-3.5 ${iconClass}"></i>` : ''}
                   <span>${escapeHtml(fb.label)}</span>
                   <span class="tabular-nums ${active ? 'text-white/85' : 'text-muted'}">${fb.count}</span>
                 </button>
@@ -1570,7 +1681,7 @@ function renderVideosView(): string {
               <p class="text-xs text-muted mt-1">Passe deine Suche oder den Filter an oder füge ein neues Video hinzu.</p>
               <button
                 type="button"
-                onclick="setVideoFilter('Alle'); handleVideoSearch('');"
+                onclick="setVideoFilter('${topLevelCount === 0 && secondLevelCount > 0 ? 'Second Level' : 'Top-Level'}'); handleVideoSearch('');"
                 class="mt-4 px-4 py-2 rounded-xl bg-white border border-gray-200 text-xs font-semibold text-charcoal hover:bg-mint/40 transition-ui min-h-[44px]"
               >
                 Filter zurücksetzen
@@ -1578,7 +1689,7 @@ function renderVideosView(): string {
             </div>
           `
           : `
-            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start">
+            <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4 items-start">
               ${filteredVideos.map((v) => renderVideoCard(v)).join('')}
             </div>
           `
@@ -1588,166 +1699,180 @@ function renderVideosView(): string {
 }
 
 function renderVideoCard(v: GolfVideo): string {
-  const safeUrl = safeExternalUrl(v.url);
-  const notesExpanded = !!expandedVideoNotes[v.id];
-  const analysisExpanded = !!expandedVideoAnalysis[v.id];
-  const hasAnalysis = v.analysis && v.analysis.length > 0;
+  const ytId = extractYouTubeId(v.url);
+  const watchUrl = getYouTubeWatchUrl(v.url);
+  const hasNotes = Boolean(v.notes && v.notes.trim().length > 0);
+  const validAnalysis = (v.analysis || []).filter(
+    (item) => (item.time && item.time.trim()) || (item.text && item.text.trim())
+  );
+  const hasAnalysis = validAnalysis.length > 0;
 
   return `
     <article class="bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col">
-      <div class="relative h-36 bg-sage flex items-center justify-center">
-        <button
-          type="button"
-          onclick="openVideoPlayerModal('${v.id}')"
-          aria-label="Video abspielen: ${escapeHtml(v.title)}"
-          class="w-14 h-14 rounded-full bg-charcoal text-white flex items-center justify-center shadow-md hover:bg-forest hover:scale-105 transition-ui"
+      <!-- Compact Thumbnail (h-24 sm:h-28, proportional for 2-col mobile & 4-col desktop) -->
+      <div class="relative h-24 sm:h-28 bg-sage overflow-hidden">
+        <a
+          href="${watchUrl}"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Auf YouTube ansehen: ${escapeHtml(v.title)}"
+          class="block w-full h-full relative group focus-visible:outline-2 focus-visible:outline-forest"
         >
-          <i data-lucide="play" class="w-6 h-6 fill-current ml-0.5"></i>
-        </button>
-
-        <button
-          type="button"
-          onclick="toggleVideoPin('${v.id}')"
-          title="${v.pinned ? 'Aus Range Fokus entfernen' : 'Für Range Fokus anpinnen'}"
-          aria-label="${v.pinned ? 'Aus Range Fokus entfernen' : 'Für Range Fokus anpinnen'}"
-          class="absolute top-2.5 right-2.5 w-10 h-10 rounded-xl bg-white/85 backdrop-blur-sm border border-gray-200/80 flex items-center justify-center hover:bg-white transition-ui"
-        >
-          <i data-lucide="pin" class="w-4 h-4 ${v.pinned ? 'text-red-600 fill-red-600' : 'text-muted'}"></i>
-        </button>
+          ${
+            ytId
+              ? `
+                <img
+                  src="https://img.youtube.com/vi/${encodeURIComponent(ytId)}/mqdefault.jpg"
+                  alt="${escapeHtml(v.title)}"
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  onload="if(this.naturalWidth<=120&&this.naturalHeight<=90){this.classList.add('hidden');this.nextElementSibling?.classList.add('hidden');}"
+                  onerror="this.classList.add('hidden');this.nextElementSibling?.classList.add('hidden');"
+                  class="w-full h-full object-cover group-hover:scale-[1.02] transition-ui"
+                />
+                <div class="absolute inset-0 bg-black/15 group-hover:bg-black/25 transition-ui"></div>
+              `
+              : ''
+          }
+          <span class="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <span class="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-charcoal/80 text-white flex items-center justify-center shadow-sm group-hover:bg-forest transition-ui">
+              <i data-lucide="play" class="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current ml-0.5"></i>
+            </span>
+          </span>
+        </a>
       </div>
 
-      <div class="p-5 flex-1 flex flex-col justify-between space-y-4">
-        <div class="space-y-3">
-          <div class="flex items-center gap-2 text-xs text-muted">
-            <span class="font-semibold text-forest">${escapeHtml(v.category)}</span>
-            ${v.subcategory ? `<span aria-hidden="true">·</span><span>${escapeHtml(v.subcategory)}</span>` : ''}
-          </div>
-
-          <div>
-            <h3 class="text-base font-bold text-charcoal leading-snug">${escapeHtml(v.title)}</h3>
-            <div class="mt-1.5 flex items-center gap-1.5 text-xs text-muted">
-              <i data-lucide="user" class="w-3.5 h-3.5"></i>
-              <span>${escapeHtml(v.pro)}</span>
+      <!-- Compact Card Body -->
+      <div class="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between space-y-2 sm:space-y-2.5">
+        <div>
+          <!-- Row 1: Teaching Pro (left) + Star & Pin Icons (right) -->
+          <div class="flex items-center justify-between gap-1.5">
+            <span class="inline-flex items-center gap-1 min-w-0 text-xs text-gray-500">
+              <i data-lucide="user" class="w-3 h-3 shrink-0"></i>
+              <span class="truncate">${highlightText(v.pro, videoSearch)}</span>
+            </span>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onclick="toggleVideoTopLevel('${v.id}')"
+                title="${isVideoTopLevel(v) ? 'Top-Level-Video (klicken für Second-Level)' : 'Als Top-Level-Video markieren'}"
+                aria-label="${isVideoTopLevel(v) ? 'Top-Level-Video (klicken für Second-Level)' : 'Als Top-Level-Video markieren'}"
+                aria-pressed="${isVideoTopLevel(v) ? 'true' : 'false'}"
+                class="w-7 h-7 rounded-lg flex items-center justify-center transition-ui ${
+                  isVideoTopLevel(v)
+                    ? 'text-amber-500 bg-amber-50 hover:bg-amber-100'
+                    : 'text-gray-300 hover:text-amber-500 hover:bg-gray-100'
+                }"
+              >
+                <i data-lucide="star" class="w-3.5 h-3.5 ${isVideoTopLevel(v) ? 'fill-amber-500' : ''}"></i>
+              </button>
+              <button
+                type="button"
+                onclick="toggleVideoPin('${v.id}')"
+                title="${v.pinned ? 'Aus Range Fokus entfernen' : 'Für Range Fokus anpinnen'}"
+                aria-label="${v.pinned ? 'Aus Range Fokus entfernen' : 'Für Range Fokus anpinnen'}"
+                aria-pressed="${v.pinned ? 'true' : 'false'}"
+                class="w-7 h-7 rounded-lg flex items-center justify-center transition-ui ${
+                  v.pinned
+                    ? 'bg-red-50 text-red-600 hover:bg-red-100'
+                    : 'text-gray-400 hover:bg-gray-100 hover:text-gray-600'
+                }"
+              >
+                <i data-lucide="pin" class="w-3.5 h-3.5 ${v.pinned ? 'fill-red-600' : ''}"></i>
+              </button>
             </div>
           </div>
 
-          <div class="flex items-center flex-wrap gap-1.5">
-            ${(v.tags || [])
-              .map(
-                (tag, idx) => `
-                  <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface border border-gray-200 text-xs text-charcoal">
-                    <span>#${escapeHtml(tag)}</span>
-                    <button
-                      type="button"
-                      onclick="removeVideoTag('${v.id}', ${idx})"
-                      aria-label="Tag ${escapeHtml(tag)} entfernen"
-                      class="text-muted hover:text-red-600 px-0.5 leading-none"
-                    >&times;</button>
-                  </span>
-                `
-              )
-              .join('')}
-            <button
-              type="button"
-              onclick="openQuickTagModal('${v.id}')"
-              class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-dashed border-gray-300 text-xs text-muted hover:text-forest hover:border-forest transition-ui"
-            >
-              + Tag
-            </button>
+          <!-- Row 2: Category (left) & Subcategory (right) -->
+          <div class="flex items-center justify-between gap-2 text-[11px] font-medium text-forest mt-1">
+            <span class="truncate">${highlightText(v.category, videoSearch)}</span>
+            ${v.subcategory ? `<span class="truncate text-right opacity-85">${highlightText(v.subcategory, videoSearch)}</span>` : ''}
           </div>
 
-          <div class="rounded-xl bg-mint/70 border border-forest/10 p-3">
-            <button
-              type="button"
-              onclick="toggleVideoBox('${v.id}', 'notes')"
-              class="w-full flex items-center justify-between text-left text-xs font-semibold tracking-wide text-forest"
-            >
-              <span class="flex items-center gap-1.5">
-                <i data-lucide="sticky-note" class="w-3.5 h-3.5"></i>
-                <span>MEINE NOTIZEN</span>
-              </span>
-              <i data-lucide="${notesExpanded ? 'chevron-up' : 'chevron-down'}" class="w-3.5 h-3.5"></i>
-            </button>
-            <p class="mt-1.5 text-xs text-charcoal leading-relaxed ${notesExpanded ? '' : 'line-clamp-2'}">
-              ${v.notes ? escapeHtml(v.notes) : '<span class="text-muted">Noch keine Notizen hinterlegt.</span>'}
-            </p>
-          </div>
+          <!-- Row 3: Full-Width Video Title -->
+          <h3 class="text-xs sm:text-sm font-semibold text-gray-900 leading-snug line-clamp-2 mt-1.5">${highlightText(v.title, videoSearch)}</h3>
 
-          <div class="rounded-xl bg-sky-50/80 border border-sky-200/70 p-3">
-            <button
-              type="button"
-              onclick="toggleVideoBox('${v.id}', 'analysis')"
-              class="w-full flex items-center justify-between text-left text-xs font-semibold tracking-wide text-sky-900"
-            >
-              <span class="flex items-center gap-1.5">
-                <i data-lucide="clock" class="w-3.5 h-3.5"></i>
-                <span>ANALYSE VIDEO</span>
-              </span>
-              <i data-lucide="${analysisExpanded ? 'chevron-up' : 'chevron-down'}" class="w-3.5 h-3.5"></i>
-            </button>
-            ${
-              hasAnalysis
-                ? `
-                  <ul class="mt-1.5 space-y-1">
-                    ${(analysisExpanded ? v.analysis : v.analysis.slice(0, 2))
-                      .map(
-                        (item) => `
-                          <li class="text-xs text-charcoal flex items-start gap-2">
-                            <span class="font-mono font-semibold text-sky-800 bg-white/80 px-1.5 py-0.5 rounded shrink-0 tabular-nums">${escapeHtml(item.time)}</span>
-                            <span class="leading-snug">${escapeHtml(item.text)}</span>
+          <div class="space-y-1.5 sm:space-y-2 mt-2">
+
+          <!-- Conditional Box 1: MEINE NOTIZEN (only rendered when non-empty, compact scrollbox) -->
+          ${
+            hasNotes
+              ? `
+                <div class="rounded-xl bg-mint/70 border border-forest/10 px-2 py-1.5 sm:px-2.5 sm:py-2">
+                  <div class="flex items-center gap-1 text-[10px] sm:text-[11px] font-semibold tracking-wide text-forest">
+                    <i data-lucide="sticky-note" class="w-3 h-3 shrink-0"></i>
+                    <span class="truncate">MEINE NOTIZEN</span>
+                  </div>
+                  <div class="mt-1 text-[11px] sm:text-xs text-charcoal leading-snug max-h-[4.2rem] sm:max-h-[5rem] overflow-y-auto pr-1 whitespace-pre-line">${highlightText(v.notes, videoSearch)}</div>
+                </div>
+              `
+              : ''
+          }
+
+          <!-- Conditional Box 2: ANALYSE VIDEO (only rendered when non-empty, compact scrollbox with clickable timestamps) -->
+          ${
+            hasAnalysis
+              ? `
+                <div class="rounded-xl bg-sky-50/80 border border-sky-200/70 px-2 py-1.5 sm:px-2.5 sm:py-2">
+                  <div class="flex items-center gap-1 text-[10px] sm:text-[11px] font-semibold tracking-wide text-sky-900">
+                    <i data-lucide="clock" class="w-3 h-3 shrink-0"></i>
+                    <span class="truncate">ANALYSE VIDEO</span>
+                  </div>
+                  <ul class="mt-1 space-y-1 max-h-[4.2rem] sm:max-h-[5rem] overflow-y-auto pr-1 text-[11px] sm:text-xs leading-snug">
+                    ${validAnalysis
+                      .map((item) => {
+                        const hasLeadTime = Boolean(item.time && item.time.trim());
+                        const cleanLead = hasLeadTime ? item.time.replace(/^\[|\]$/g, '').trim() : '';
+                        const leadSeconds = cleanLead ? timestampToSeconds(cleanLead) : 0;
+                        return `
+                          <li class="text-charcoal flex items-start gap-1 leading-snug">
+                            ${
+                              cleanLead
+                                ? `<button type="button" onclick="openVideoPlayerModal('${v.id}', ${leadSeconds})" title="Ab ${escapeHtml(cleanLead)} in der App abspielen" class="font-mono font-semibold text-[10px] sm:text-[11px] text-sky-900 bg-white hover:bg-sky-100 border border-sky-200 px-1.5 py-0.5 rounded-md shrink-0 tabular-nums transition-ui cursor-pointer">${highlightText(cleanLead, videoSearch)}</button>`
+                                : ''
+                            }
+                            <span class="leading-snug min-w-0">${renderTextWithClickableTimestamps(item.text || '', v.id, videoSearch)}</span>
                           </li>
-                        `
-                      )
+                        `;
+                      })
                       .join('')}
                   </ul>
-                  ${
-                    !analysisExpanded && v.analysis.length > 2
-                      ? `<div class="mt-1 text-[11px] text-sky-800">+ ${v.analysis.length - 2} weitere Zeitstempel</div>`
-                      : ''
-                  }
-                `
-                : `
-                  <div class="mt-1.5 flex items-center justify-between gap-2">
-                    <span class="text-xs text-muted">Noch keine Analyse.</span>
-                    <button
-                      type="button"
-                      onclick="openVideoModal('${v.id}')"
-                      class="text-xs font-semibold text-sky-900 hover:underline whitespace-nowrap"
-                    >
-                      + Analyse hinzufügen
-                    </button>
-                  </div>
-                `
-            }
+                </div>
+              `
+              : ''
+          }
           </div>
         </div>
 
-        <div class="pt-3 border-t border-gray-200 flex items-center justify-between gap-2 text-xs">
+        <!-- Symmetrical Single-Row Card Footer -->
+        <div class="flex items-center justify-between gap-2 pt-2 sm:pt-2.5 mt-auto border-t border-gray-100 text-[11px] sm:text-xs">
           <a
-            href="${safeUrl}"
+            href="${watchUrl}"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 font-medium text-charcoal hover:text-forest transition-ui min-h-[36px]"
+            class="inline-flex items-center gap-1 font-medium text-forest hover:underline transition-ui whitespace-nowrap min-w-0"
           >
-            <span>Auf YouTube ansehen</span>
-            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+            <span>Auf YouTube</span>
+            <i data-lucide="external-link" class="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0"></i>
           </a>
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-0.5 sm:gap-1 shrink-0">
             <button
               type="button"
               onclick="openVideoModal('${v.id}')"
-              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-muted hover:text-charcoal hover:bg-surface transition-ui min-h-[36px]"
+              aria-label="Video bearbeiten"
+              title="Bearbeiten"
+              class="p-1 sm:p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-ui"
             >
-              <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
-              <span>Bearbeiten</span>
+              <i data-lucide="pencil" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
             </button>
             <button
               type="button"
               onclick="confirmDeleteVideo('${v.id}')"
-              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-muted hover:text-red-700 hover:bg-red-50 transition-ui min-h-[36px]"
+              aria-label="Video löschen"
+              title="Löschen"
+              class="p-1 sm:p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-ui"
             >
-              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-              <span>Löschen</span>
+              <i data-lucide="trash-2" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
             </button>
           </div>
         </div>
@@ -2164,13 +2289,15 @@ function setVideoFilter(filterKey: string): void {
 }
 
 function handleVideoSearch(value: string): void {
+  const prevInput = document.getElementById('video-search-input') as HTMLInputElement | null;
+  const selStart = prevInput?.selectionStart ?? value.length;
+  const selEnd = prevInput?.selectionEnd ?? value.length;
   videoSearch = value;
   renderActiveView();
-  const input = document.querySelector<HTMLInputElement>('input[type="search"]');
+  const input = document.getElementById('video-search-input') as HTMLInputElement | null;
   if (input) {
     input.focus();
-    const len = input.value.length;
-    input.setSelectionRange(len, len);
+    input.setSelectionRange(selStart, selEnd);
   }
 }
 
@@ -2183,21 +2310,14 @@ function toggleVideoPin(videoId: string): void {
   showToast(v.pinned ? 'Video für Range Fokus angepinnt.' : 'Video aus Range Fokus entfernt.');
 }
 
-function toggleVideoBox(videoId: string, boxType: 'notes' | 'analysis'): void {
-  if (boxType === 'notes') {
-    expandedVideoNotes[videoId] = !expandedVideoNotes[videoId];
-  } else {
-    expandedVideoAnalysis[videoId] = !expandedVideoAnalysis[videoId];
-  }
-  renderActiveView();
-}
-
-function removeVideoTag(videoId: string, tagIndex: number): void {
+function toggleVideoTopLevel(videoId: string): void {
   const v = state.videos.find((x) => x.id === videoId);
-  if (!v || !Array.isArray(v.tags)) return;
-  v.tags.splice(tagIndex, 1);
+  if (!v) return;
+  const next = !isVideoTopLevel(v);
+  v.isTopLevel = next;
   saveState();
   renderActiveView();
+  showToast(next ? 'Als Top-Level-Video markiert.' : 'Als Second-Level-Video eingestuft.');
 }
 
 function updateWedgeValueLive(wedgeId: string, field: 'half' | 'threeQuarter' | 'full', rawVal: string): void {
@@ -2242,25 +2362,25 @@ function handleAddWedge(e: Event): void {
 // =========================================================================
 // 8. MODAL SYSTEM
 // =========================================================================
-function showModal(title: string, bodyHtml: string): void {
+function showModal(title: string, bodyHtml: string, maxWidthClass = 'sm:max-w-lg'): void {
   const root = document.getElementById('modal-root');
   if (!root) return;
   root.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-sm p-0 sm:p-4';
   root.innerHTML = `
     <div class="fixed inset-0" onclick="closeModal()" aria-hidden="true"></div>
-    <div class="relative z-10 w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-gray-200 shadow-xl max-h-[90vh] flex flex-col modal-enter safe-bottom">
+    <div class="relative z-10 w-full ${maxWidthClass} bg-white rounded-t-3xl sm:rounded-2xl border border-gray-200 shadow-xl max-h-[92vh] flex flex-col modal-enter safe-bottom">
       <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200 shrink-0">
-        <h2 class="text-lg font-bold text-charcoal">${escapeHtml(title)}</h2>
+        <h2 class="text-base sm:text-lg font-bold text-charcoal pr-4 truncate">${escapeHtml(title)}</h2>
         <button
           type="button"
           onclick="closeModal()"
           aria-label="Modal schließen"
-          class="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-xl text-muted hover:text-charcoal hover:bg-surface transition-ui"
+          class="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-xl text-muted hover:text-charcoal hover:bg-surface transition-ui shrink-0"
         >
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
-      <div class="p-6 overflow-y-auto">
+      <div class="p-5 sm:p-6 overflow-y-auto">
         ${bodyHtml}
       </div>
     </div>
@@ -2281,64 +2401,27 @@ function handleEscapeModal(e: KeyboardEvent): void {
   if (e.key === 'Escape') closeModal();
 }
 
-function openQuickTagModal(videoId: string): void {
-  showModal(
-    'Tag hinzufügen',
-    `
-      <form onsubmit="submitQuickTag(event, '${videoId}')" class="space-y-4">
-        <div>
-          <label for="quick-tag-input" class="block text-xs font-semibold text-muted mb-1.5">Neuer Tag</label>
-          <input
-            id="quick-tag-input"
-            type="text"
-            required
-            placeholder="z. B. Schwungbahn oder Tempo"
-            class="w-full px-4 py-2.5 rounded-xl bg-surface border border-gray-200 text-charcoal focus:outline-none focus:border-forest focus:bg-white"
-          />
-        </div>
-        <div class="flex justify-end gap-2 pt-2">
-          <button type="button" onclick="closeModal()" class="px-4 py-2.5 rounded-xl bg-surface text-sm font-medium text-charcoal hover:bg-gray-200 min-h-[44px]">Abbrechen</button>
-          <button type="submit" class="px-5 py-2.5 rounded-xl bg-forest text-white text-sm font-semibold hover:bg-forest-hover min-h-[44px]">Speichern</button>
-        </div>
-      </form>
-    `
-  );
-  window.setTimeout(() => document.getElementById('quick-tag-input')?.focus(), 50);
-}
-
-function submitQuickTag(e: Event, videoId: string): void {
-  e.preventDefault();
-  const input = document.getElementById('quick-tag-input') as HTMLInputElement | null;
-  const tag = input ? input.value.trim().replace(/^#/, '') : '';
-  if (!tag) return;
-  const v = state.videos.find((x) => x.id === videoId);
-  if (v) {
-    v.tags = v.tags || [];
-    if (!v.tags.includes(tag)) v.tags.push(tag);
-    saveState();
-    renderActiveView();
-    showToast(`Tag #${tag} hinzugefügt.`);
-  }
-  closeModal();
-}
-
-function openVideoPlayerModal(videoId: string): void {
+function openVideoPlayerModal(videoId: string, startSeconds = 0): void {
   const v = state.videos.find((x) => x.id === videoId);
   if (!v) return;
   const ytId = extractYouTubeId(v.url);
-  const safeUrl = safeExternalUrl(v.url);
+  const startSec = Math.max(0, Math.floor(Number(startSeconds) || 0));
+  const watchUrl = getYouTubeWatchUrl(v.url, startSec);
+  const embedUrl = ytId
+    ? `https://www.youtube.com/embed/${encodeURIComponent(ytId)}?start=${startSec}&autoplay=1&playsinline=1&rel=0`
+    : null;
 
   showModal(
     v.title,
     `
       <div class="space-y-4">
         ${
-          ytId
+          embedUrl
             ? `
               <div class="aspect-video w-full rounded-xl overflow-hidden bg-charcoal">
                 <iframe
                   class="w-full h-full"
-                  src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}"
+                  src="${embedUrl}"
                   title="${escapeHtml(v.title)}"
                   frameborder="0"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -2348,30 +2431,45 @@ function openVideoPlayerModal(videoId: string): void {
             `
             : `
               <div class="rounded-xl bg-sage p-8 text-center">
-                <p class="text-sm font-medium text-charcoal">Direkte Vorschau nicht verfügbar.</p>
+                <p class="text-sm font-medium text-charcoal">Eingebetteter Player für diese URL nicht verfügbar.</p>
               </div>
             `
         }
-        <div class="flex items-center justify-between text-xs text-muted">
+        <div class="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
           <span>${escapeHtml(v.pro)} · ${escapeHtml(v.category)}</span>
-          <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="font-semibold text-forest hover:underline inline-flex items-center gap-1">
-            <span>Auf YouTube öffnen</span>
+          <a href="${watchUrl}" target="_blank" rel="noopener noreferrer" class="font-semibold text-forest hover:underline inline-flex items-center gap-1 min-h-[36px]">
+            <span>In YouTube-App öffnen</span>
             <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
           </a>
         </div>
         ${
-          v.notes
-            ? `<div class="rounded-xl bg-mint/70 p-3 text-xs text-charcoal leading-relaxed"><strong class="block text-forest mb-1">Meine Notizen</strong>${escapeHtml(v.notes)}</div>`
+          v.notes && v.notes.trim()
+            ? `<div class="rounded-xl bg-mint/70 border border-forest/10 p-3 text-xs text-charcoal leading-relaxed"><strong class="block text-forest mb-1">Meine Notizen</strong><div class="whitespace-pre-line">${escapeHtml(v.notes)}</div></div>`
             : ''
         }
+        <div class="pt-1 flex justify-end">
+          <button
+            type="button"
+            onclick="closeModal()"
+            class="px-5 py-2.5 rounded-xl bg-forest text-white text-sm font-semibold hover:bg-forest-hover transition-ui min-h-[44px]"
+          >
+            Schließen
+          </button>
+        </div>
       </div>
-    `
+    `,
+    'sm:max-w-2xl'
   );
 }
 
-function openVideoModal(videoId: string | null = null): void {
+function openVideoModal(videoId: string | null = null, focusAnalysis = false): void {
   const editing = videoId ? state.videos.find((v) => v.id === videoId) : null;
-  const analysisText = editing && editing.analysis ? editing.analysis.map((a) => `${a.time} ${a.text}`).join('\n') : '';
+  const analysisText =
+    editing && editing.analysis
+      ? editing.analysis
+          .map((a) => (a.time && a.time.trim() ? `${a.time} ${a.text}`.trim() : a.text))
+          .join('\n')
+      : '';
 
   showModal(
     editing ? 'Video bearbeiten' : 'Video hinzufügen',
@@ -2384,7 +2482,7 @@ function openVideoModal(videoId: string | null = null): void {
 
         <div>
           <label for="vid-url" class="block text-xs font-semibold text-muted mb-1">YouTube-URL *</label>
-          <input id="vid-url" type="url" required value="${editing ? escapeHtml(editing.url) : ''}" placeholder="https://www.youtube.com/watch?v=..." class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
+          <input id="vid-url" type="url" required value="${editing ? escapeHtml(editing.url) : ''}" placeholder="https://www.youtube.com/watch?v=... oder https://youtu.be/..." class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2402,15 +2500,17 @@ function openVideoModal(videoId: string | null = null): void {
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label for="vid-sub" class="block text-xs font-semibold text-muted mb-1">Unterkategorie</label>
-            <input id="vid-sub" type="text" value="${editing ? escapeHtml(editing.subcategory || '') : ''}" placeholder="z. B. Downswing, Griff" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
-          </div>
-          <div>
-            <label for="vid-tags" class="block text-xs font-semibold text-muted mb-1">Tags (kommagetrennt)</label>
-            <input id="vid-tags" type="text" value="${editing ? escapeHtml((editing.tags || []).join(', ')) : ''}" placeholder="z. B. Hüfte, Länge" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
-          </div>
+        <div>
+          <label for="vid-sub" class="block text-xs font-semibold text-muted mb-1">Unterkategorie</label>
+          <input id="vid-sub" list="vid-sub-suggestions" type="text" value="${editing ? escapeHtml(editing.subcategory || '') : ''}" placeholder="z. B. Downswing, Griff, Spielstrategie" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
+          <datalist id="vid-sub-suggestions">
+            <option value="Spielstrategie"></option>
+            <option value="Downswing"></option>
+            <option value="Griff"></option>
+            <option value="Chippen"></option>
+            <option value="Putting"></option>
+            <option value="Pitchen"></option>
+          </datalist>
         </div>
 
         <div>
@@ -2419,14 +2519,20 @@ function openVideoModal(videoId: string | null = null): void {
         </div>
 
         <div>
-          <label for="vid-analysis" class="block text-xs font-semibold text-muted mb-1">Analyse-Zeitstempel (eine Zeile pro Punkt, z. B. „0:40 Ausgangsposition“)</label>
-          <textarea id="vid-analysis" rows="2" placeholder="0:40 Ausgangsposition und Gewichtsverteilung" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white">${escapeHtml(analysisText)}</textarea>
+          <label for="vid-analysis" class="block text-xs font-semibold text-muted mb-1">Analyse Video (Zeitstempel wie 0:40 oder [00:54] werden klickbar)</label>
+          <textarea id="vid-analysis" rows="3" placeholder="0:40 Ausgangsposition und Gewichtsverteilung&#10;[1:25] Drill mit Alignment-Stick" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white">${escapeHtml(analysisText)}</textarea>
         </div>
 
-        <label class="flex items-center gap-2.5 text-sm text-charcoal cursor-pointer min-h-[44px]">
-          <input id="vid-pinned" type="checkbox" ${editing && editing.pinned ? 'checked' : ''} class="w-5 h-5 accent-forest rounded" />
-          <span>Für Range Fokus anpinnen</span>
-        </label>
+        <div class="space-y-1">
+          <label class="flex items-center gap-2.5 text-sm text-charcoal cursor-pointer min-h-[40px]">
+            <input id="vid-top-level" type="checkbox" ${!editing || isVideoTopLevel(editing) ? 'checked' : ''} class="w-5 h-5 accent-forest rounded" />
+            <span>Als Top-Level-Video markieren</span>
+          </label>
+          <label class="flex items-center gap-2.5 text-sm text-charcoal cursor-pointer min-h-[40px]">
+            <input id="vid-pinned" type="checkbox" ${editing && editing.pinned ? 'checked' : ''} class="w-5 h-5 accent-forest rounded" />
+            <span>Für Range Fokus anpinnen</span>
+          </label>
+        </div>
 
         <div class="flex justify-end gap-2 pt-2 border-t border-gray-200">
           <button type="button" onclick="closeModal()" class="px-4 py-2.5 rounded-xl bg-surface text-sm font-medium text-charcoal hover:bg-gray-200 min-h-[44px]">Abbrechen</button>
@@ -2435,6 +2541,10 @@ function openVideoModal(videoId: string | null = null): void {
       </form>
     `
   );
+
+  if (focusAnalysis) {
+    window.setTimeout(() => document.getElementById('vid-analysis')?.focus(), 60);
+  }
 }
 
 function submitVideoForm(e: Event, editId: string | null): void {
@@ -2444,29 +2554,27 @@ function submitVideoForm(e: Event, editId: string | null): void {
   const pro = (document.getElementById('vid-pro') as HTMLInputElement).value.trim();
   const category = (document.getElementById('vid-cat') as HTMLSelectElement).value;
   const subcategory = (document.getElementById('vid-sub') as HTMLInputElement).value.trim();
-  const tagsRaw = (document.getElementById('vid-tags') as HTMLInputElement).value;
   const notes = (document.getElementById('vid-notes') as HTMLTextAreaElement).value.trim();
   const analysisRaw = (document.getElementById('vid-analysis') as HTMLTextAreaElement).value;
+  const isTopLevel = (document.getElementById('vid-top-level') as HTMLInputElement).checked;
   const pinned = (document.getElementById('vid-pinned') as HTMLInputElement).checked;
-
-  const tags = tagsRaw
-    .split(',')
-    .map((t) => t.trim().replace(/^#/, ''))
-    .filter(Boolean);
 
   const analysis = analysisRaw
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const match = line.match(/^(\d+:\d{2})\s+(.+)$/);
-      return match ? { time: match[1], text: match[2] } : { time: '0:00', text: line };
+      const match = line.match(/^\[?((?:\d{1,2}:)?\d{1,2}:\d{2})\]?\s*(.*)$/);
+      if (match) {
+        return { time: match[1], text: match[2].trim() };
+      }
+      return { time: '', text: line };
     });
 
   if (editId) {
     const idx = state.videos.findIndex((v) => v.id === editId);
     if (idx !== -1) {
-      state.videos[idx] = { ...state.videos[idx], title, url, pro, category, subcategory, tags, notes, analysis, pinned };
+      state.videos[idx] = { ...state.videos[idx], title, url, pro, category, subcategory, notes, analysis, isTopLevel, pinned };
     }
     showToast('Video aktualisiert.');
   } else {
@@ -2477,9 +2585,10 @@ function submitVideoForm(e: Event, editId: string | null): void {
       pro,
       category,
       subcategory,
-      tags,
+      tags: [],
       notes,
       analysis,
+      isTopLevel,
       pinned,
     });
     showToast('Neues Video hinzugefügt.');
@@ -2876,7 +2985,7 @@ function importBackupJSON(event: Event): void {
       if (!isValidStateShape(imported)) {
         throw new Error('Ungültiges Backup-Format');
       }
-      state = imported;
+      state = normalizeState(imported);
       saveState(true);
       closeModal();
       renderActiveView();
@@ -2926,10 +3035,7 @@ Object.assign(window, {
   setVideoFilter,
   handleVideoSearch,
   toggleVideoPin,
-  toggleVideoBox,
-  removeVideoTag,
-  openQuickTagModal,
-  submitQuickTag,
+  toggleVideoTopLevel,
   openVideoPlayerModal,
   openVideoModal,
   submitVideoForm,
