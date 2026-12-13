@@ -2471,6 +2471,14 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
           .join('\n')
       : '';
 
+  const dynamicPros = Array.from(
+    new Set(
+      state.videos
+        .map((v) => (v.pro || '').trim())
+        .filter((p) => p.length > 0)
+    )
+  ).sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+
   const dynamicSubcategories = Array.from(
     new Set(
       state.videos
@@ -2496,7 +2504,10 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label for="vid-pro" class="block text-xs font-semibold text-muted mb-1">Teaching Pro *</label>
-            <input id="vid-pro" type="text" required value="${editing ? escapeHtml(editing.pro) : ''}" placeholder="z. B. Markus Brandl" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
+            <input id="vid-pro" list="vid-pro-suggestions" type="text" required autocomplete="off" value="${editing ? escapeHtml(editing.pro) : ''}" placeholder="Teaching Pro eingeben oder wählen" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
+            <datalist id="vid-pro-suggestions">
+              ${dynamicPros.map((pro) => `<option value="${escapeHtml(pro)}"></option>`).join('')}
+            </datalist>
           </div>
           <div>
             <label for="vid-cat" class="block text-xs font-semibold text-muted mb-1">Kategorie *</label>
