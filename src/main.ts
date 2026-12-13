@@ -2471,6 +2471,14 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
           .join('\n')
       : '';
 
+  const dynamicSubcategories = Array.from(
+    new Set(
+      state.videos
+        .map((v) => (v.subcategory || '').trim())
+        .filter((s) => s.length > 0)
+    )
+  ).sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+
   showModal(
     editing ? 'Video bearbeiten' : 'Video hinzufügen',
     `
@@ -2502,14 +2510,9 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
 
         <div>
           <label for="vid-sub" class="block text-xs font-semibold text-muted mb-1">Unterkategorie</label>
-          <input id="vid-sub" list="vid-sub-suggestions" type="text" value="${editing ? escapeHtml(editing.subcategory || '') : ''}" placeholder="z. B. Downswing, Griff, Spielstrategie" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
+          <input id="vid-sub" list="vid-sub-suggestions" type="text" autocomplete="off" value="${editing ? escapeHtml(editing.subcategory || '') : ''}" placeholder="Unterkategorie eingeben oder wählen" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
           <datalist id="vid-sub-suggestions">
-            <option value="Spielstrategie"></option>
-            <option value="Downswing"></option>
-            <option value="Griff"></option>
-            <option value="Chippen"></option>
-            <option value="Putting"></option>
-            <option value="Pitchen"></option>
+            ${dynamicSubcategories.map((sub) => `<option value="${escapeHtml(sub)}"></option>`).join('')}
           </datalist>
         </div>
 
