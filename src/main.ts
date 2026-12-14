@@ -939,7 +939,7 @@ function highlightText(text: string, query: string): string {
 
 function renderTextWithClickableTimestamps(text: string, videoId: string, query: string): string {
   const raw = text || '';
-  const tsRegex = /(\[?(?:\d{1,2}:)?\d{1,2}:\d{2}\]?)/g;
+  const tsRegex = /(\[\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b\]|\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b)/g;
   let result = '';
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -951,7 +951,7 @@ function renderTextWithClickableTimestamps(text: string, videoId: string, query:
     const token = match[1];
     const cleanLabel = token.replace(/^\[|\]$/g, '');
     const seconds = timestampToSeconds(cleanLabel);
-    result += `<button type="button" onclick="openVideoPlayerModal('${videoId}', ${seconds})" title="Ab ${escapeHtml(cleanLabel)} in der App abspielen" class="inline-flex items-center font-mono font-semibold text-[11px] text-sky-900 bg-white hover:bg-sky-100 border border-sky-200 px-1.5 py-0.5 rounded-md tabular-nums transition-ui align-baseline cursor-pointer">${highlightText(cleanLabel, query)}</button>`;
+    result += `<button type="button" onclick="openVideoPlayerModal('${videoId}', ${seconds})" title="Ab ${escapeHtml(cleanLabel)} in der App abspielen" class="bg-[#1B4332] text-white hover:bg-[#143326] text-[11px] font-mono px-1.5 py-0.5 rounded inline-flex items-center cursor-pointer transition-colors tabular-nums align-baseline">${highlightText(cleanLabel, query)}</button>`;
     lastIndex = tsRegex.lastIndex;
   }
 
@@ -1916,7 +1916,7 @@ function renderVideoCard(v: GolfVideo): string {
 
           <div class="space-y-1.5 sm:space-y-2 mt-2">
 
-          <!-- Conditional Box 1: MEINE NOTIZEN (only rendered when non-empty, compact scrollbox) -->
+          <!-- Conditional Box 1: MEINE NOTIZEN (only rendered when non-empty, compact scrollbox with clickable timestamps) -->
           ${
             hasNotes
               ? `
@@ -1925,7 +1925,7 @@ function renderVideoCard(v: GolfVideo): string {
                     <i data-lucide="sticky-note" class="w-3 h-3 shrink-0"></i>
                     <span class="truncate">MEINE NOTIZEN</span>
                   </div>
-                  <div class="mt-1 text-[11px] sm:text-xs text-charcoal leading-snug max-h-[4.2rem] sm:max-h-[5rem] overflow-y-auto pr-1 whitespace-pre-line">${highlightText(v.notes, videoSearch)}</div>
+                  <div class="mt-1 text-[11px] sm:text-xs text-charcoal leading-snug max-h-[4.2rem] sm:max-h-[5rem] overflow-y-auto pr-1 whitespace-pre-line">${renderTextWithClickableTimestamps(v.notes, v.id, videoSearch)}</div>
                 </div>
               `
               : ''
@@ -1950,7 +1950,7 @@ function renderVideoCard(v: GolfVideo): string {
                           <li class="text-charcoal flex items-start gap-1 leading-snug">
                             ${
                               cleanLead
-                                ? `<button type="button" onclick="openVideoPlayerModal('${v.id}', ${leadSeconds})" title="Ab ${escapeHtml(cleanLead)} in der App abspielen" class="font-mono font-semibold text-[10px] sm:text-[11px] text-sky-900 bg-white hover:bg-sky-100 border border-sky-200 px-1.5 py-0.5 rounded-md shrink-0 tabular-nums transition-ui cursor-pointer">${highlightText(cleanLead, videoSearch)}</button>`
+                                ? `<button type="button" onclick="openVideoPlayerModal('${v.id}', ${leadSeconds})" title="Ab ${escapeHtml(cleanLead)} in der App abspielen" class="bg-[#1B4332] text-white hover:bg-[#143326] text-[11px] font-mono px-1.5 py-0.5 rounded inline-flex items-center shrink-0 tabular-nums cursor-pointer transition-colors">${highlightText(cleanLead, videoSearch)}</button>`
                                 : ''
                             }
                             <span class="leading-snug min-w-0">${renderTextWithClickableTimestamps(item.text || '', v.id, videoSearch)}</span>
@@ -2880,7 +2880,7 @@ function openVideoPlayerModal(videoId: string, startSeconds = 0): void {
         </div>
         ${
           v.notes && v.notes.trim()
-            ? `<div class="rounded-xl bg-mint/70 border border-forest/10 p-3 text-xs text-charcoal leading-relaxed"><strong class="block text-forest mb-1">Meine Notizen</strong><div class="whitespace-pre-line">${escapeHtml(v.notes)}</div></div>`
+            ? `<div class="rounded-xl bg-mint/70 border border-forest/10 p-3 text-xs text-charcoal leading-relaxed"><strong class="block text-forest mb-1">Meine Notizen</strong><div class="whitespace-pre-line">${renderTextWithClickableTimestamps(v.notes, v.id, '')}</div></div>`
             : ''
         }
         <div class="pt-1 flex justify-end">
