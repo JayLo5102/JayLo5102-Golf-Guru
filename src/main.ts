@@ -98,7 +98,7 @@ const STORAGE_KEY = 'golf_guru_data_v1';
 
 const VIDEO_CATEGORIES = [
   'CM',
-  'Driver/FW',
+  'Driver/FW-Holz',
   'Eisen',
   'Wedges',
   'Putter',
@@ -162,7 +162,7 @@ function createDefaultData(): GolfGuruState {
         id: 'vid-1',
         title: 'Hüftrotation im Abschwung – der Schlüssel zu mehr Länge',
         pro: 'Markus Brandl',
-        category: 'Driver/FW',
+        category: 'Driver/FW-Holz',
         subcategory: 'Downswing',
         situation: 'Fairway',
         url: 'https://www.youtube.com/watch?v=xQ6vP0wJ0uQ',
@@ -392,7 +392,7 @@ function getVideoSituations(): string[] {
 
 function normalizeVideoCategory(cat: string, sub: string, title: string): string {
   if (cat === 'Course Management') return 'CM';
-  if (cat === 'Driver') return 'Driver/FW';
+  if (cat === 'Driver' || cat === 'Driver/FW') return 'Driver/FW-Holz';
   if (cat === 'Basics') return 'Eisen';
   if (cat === 'Short Game') {
     return sub === 'Putting' || /putt/i.test(title) ? 'Putter' : 'Wedges';
