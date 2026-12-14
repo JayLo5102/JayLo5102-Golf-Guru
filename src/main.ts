@@ -8,6 +8,12 @@ interface VideoAnalysisItem {
   text: string;
 }
 
+interface VideoSnapshot {
+  id: string;
+  dataUrl: string;
+  caption?: string;
+}
+
 interface GolfVideo {
   id: string;
   title: string;
@@ -21,6 +27,7 @@ interface GolfVideo {
   tags: string[];
   notes: string;
   analysis: VideoAnalysisItem[];
+  snapshots?: VideoSnapshot[];
 }
 
 interface TrainingSession {
@@ -318,6 +325,10 @@ let state: GolfGuruState = createDefaultData();
 let currentView: ViewId = 'overview';
 let videoFilter = 'Top Level';
 let videoSearch = '';
+let draftVideoSnapshots: VideoSnapshot[] = [];
+let isVideoModalOpen = false;
+let activeLightboxVideoId: string | null = null;
+let activeLightboxIndex = 0;
 
 let currentUser: User | null = null;
 let isLocalFallbackMode = false;
@@ -389,6 +400,13 @@ function normalizeVideoCategory(cat: string, sub: string, title: string): string
   return cat;
 }
 
+function isSafeImageDataUrl(url: unknown): url is string {
+  return (
+    typeof url === 'string' &&
+    /^data:image\/(jpeg|jpg|png|webp|gif);base64,[a-zA-Z0-9+/=]+$/i.test(url)
+  );
+}
+
 function normalizeState(snapshot: GolfGuruState): GolfGuruState {
   const videoTechniques = Array.isArray(snapshot.videoTechniques)
     ? Array.from(new Set(snapshot.videoTechniques.map((t) => String(t).trim()).filter(Boolean)))
@@ -407,6 +425,16 @@ function normalizeState(snapshot: GolfGuruState): GolfGuruState {
       subcategory: v.subcategory || '',
       situation: v.situation || '',
       isTopLevel: v.isTopLevel !== false,
+      snapshots: Array.isArray(v.snapshots)
+        ? v.snapshots
+            .filter((s): s is VideoSnapshot => Boolean(s && isSafeImageDataUrl(s.dataUrl)))
+            .slice(0, 4)
+            .map((s) => ({
+              id: s.id || generateId('snap'),
+              dataUrl: s.dataUrl,
+              caption: typeof s.caption === 'string' ? s.caption : '',
+            }))
+        : [],
     })),
   };
 }
@@ -1671,6 +1699,7 @@ function renderVideosView(): string {
         v.situation || '',
         v.notes,
         ...(v.analysis || []).map((a) => `${a.time} ${a.text}`),
+        ...(v.snapshots || []).map((s) => s.caption || ''),
       ]
         .join(' ')
         .toLowerCase();
@@ -1935,6 +1964,36 @@ function renderVideoCard(v: GolfVideo): string {
               : ''
           }
           </div>
+          ${
+            Array.isArray(v.snapshots) && v.snapshots.length > 0
+              ? `
+                <div class="flex items-center gap-1.5 flex-wrap pt-2" aria-label="Video Snapshots">
+                  ${v.snapshots
+                    .slice(0, 4)
+                    .map((snap, idx) =>
+                      isSafeImageDataUrl(snap.dataUrl)
+                        ? `
+                          <button
+                            type="button"
+                            onclick="openSnapshotLightbox('${v.id}', ${idx})"
+                            title="${escapeHtml(snap.caption || `Snapshot ${idx + 1} vergrößern`)}"
+                            aria-label="${escapeHtml(snap.caption || `Snapshot ${idx + 1} vergrößern`)}"
+                            class="shrink-0 rounded-md overflow-hidden border border-gray-200 hover:border-forest focus-visible:outline-2 focus-visible:outline-forest transition-ui cursor-pointer"
+                          >
+                            <img
+                              src="${snap.dataUrl}"
+                              alt="${escapeHtml(snap.caption || v.title)}"
+                              class="w-10 h-10 rounded-md object-cover block"
+                            />
+                          </button>
+                        `
+                        : ''
+                    )
+                    .join('')}
+                </div>
+              `
+              : ''
+          }
         </div>
 
         <!-- Symmetrical Single-Row Card Footer -->
@@ -2458,6 +2517,8 @@ function handleAddWedge(e: Event): void {
 function showModal(title: string, bodyHtml: string, maxWidthClass = 'sm:max-w-lg'): void {
   const root = document.getElementById('modal-root');
   if (!root) return;
+  isVideoModalOpen = false;
+  document.removeEventListener('paste', handleVideoModalPaste);
   root.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-sm p-0 sm:p-4';
   root.innerHTML = `
     <div class="fixed inset-0" onclick="closeModal()" aria-hidden="true"></div>
@@ -2485,6 +2546,9 @@ function showModal(title: string, bodyHtml: string, maxWidthClass = 'sm:max-w-lg
 function closeModal(): void {
   const root = document.getElementById('modal-root');
   if (!root) return;
+  isVideoModalOpen = false;
+  draftVideoSnapshots = [];
+  document.removeEventListener('paste', handleVideoModalPaste);
   root.className = 'fixed inset-0 z-50 hidden';
   root.innerHTML = '';
   document.removeEventListener('keydown', handleEscapeModal);
@@ -2492,6 +2556,285 @@ function closeModal(): void {
 
 function handleEscapeModal(e: KeyboardEvent): void {
   if (e.key === 'Escape') closeModal();
+}
+
+function compressImageToJpeg(file: Blob, maxWidth = 750, quality = 0.75): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const origW = img.naturalWidth || img.width;
+        const origH = img.naturalHeight || img.height;
+        if (!origW || !origH) {
+          reject(new Error('Ungültige Bildgröße'));
+          return;
+        }
+        const scale = origW > maxWidth ? maxWidth / origW : 1;
+        const targetW = Math.max(1, Math.round(origW * scale));
+        const targetH = Math.max(1, Math.round(origH * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas nicht verfügbar'));
+          return;
+        }
+        // Fill white behind transparent PNG screenshots before converting to JPEG
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => reject(new Error('Bild konnte nicht dekoriert werden'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('Datei konnte nicht gelesen werden'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderVideoModalSnapshots(): void {
+  const container = document.getElementById('vid-snapshots-preview');
+  const countLabel = document.getElementById('vid-snapshots-count');
+  const uploadBtn = document.getElementById('vid-snapshot-upload-label');
+
+  if (countLabel) {
+    countLabel.textContent = `(${draftVideoSnapshots.length}/4)`;
+  }
+  if (uploadBtn) {
+    const atLimit = draftVideoSnapshots.length >= 4;
+    uploadBtn.classList.toggle('opacity-50', atLimit);
+    uploadBtn.classList.toggle('pointer-events-none', atLimit);
+  }
+  if (!container) return;
+
+  if (draftVideoSnapshots.length === 0) {
+    container.innerHTML = '';
+    return;
+  }
+
+  container.innerHTML = draftVideoSnapshots
+    .map(
+      (snap) => `
+        <div class="relative rounded-xl border border-gray-200 bg-surface p-2 space-y-1.5">
+          <div class="relative">
+            <img
+              src="${snap.dataUrl}"
+              alt="${escapeHtml(snap.caption || 'Snapshot')}"
+              class="w-full h-24 object-cover rounded-lg bg-white border border-gray-200"
+            />
+            <button
+              type="button"
+              onclick="removeDraftSnapshot('${snap.id}')"
+              aria-label="Snapshot entfernen"
+              title="Entfernen"
+              class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-charcoal/85 text-white hover:bg-red-600 flex items-center justify-center shadow-sm transition-ui"
+            >
+              <i data-lucide="x" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+          <input
+            type="text"
+            autocomplete="off"
+            value="${escapeHtml(snap.caption || '')}"
+            oninput="updateDraftSnapshotCaption('${snap.id}', this.value)"
+            placeholder="z. B. Setup, Impact..."
+            class="w-full px-2.5 py-1.5 rounded-lg bg-white border border-gray-200 text-xs text-charcoal placeholder:text-muted focus:outline-none focus:border-forest"
+          />
+        </div>
+      `
+    )
+    .join('');
+
+  refreshIcons();
+}
+
+async function addCompressedSnapshotFiles(files: File[]): Promise<void> {
+  if (!files.length) return;
+  const remaining = 4 - draftVideoSnapshots.length;
+  if (remaining <= 0) {
+    showToast('Maximal 4 Snapshots pro Video möglich.', 'error');
+    return;
+  }
+
+  const toProcess = files.slice(0, remaining);
+  let added = 0;
+
+  for (const file of toProcess) {
+    try {
+      const dataUrl = await compressImageToJpeg(file, 750, 0.75);
+      if (isSafeImageDataUrl(dataUrl)) {
+        draftVideoSnapshots.push({
+          id: generateId('snap'),
+          dataUrl,
+          caption: '',
+        });
+        added++;
+      }
+    } catch {
+      showToast('Ein Bild konnte nicht verarbeitet werden.', 'error');
+    }
+  }
+
+  if (added > 0) {
+    renderVideoModalSnapshots();
+    showToast(added === 1 ? 'Snapshot komprimiert & hinzugefügt.' : `${added} Snapshots hinzugefügt.`);
+  }
+  if (files.length > remaining) {
+    showToast('Maximal 4 Snapshots pro Video möglich.', 'error');
+  }
+}
+
+function handleSnapshotFilesSelected(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files || []).filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic|heif)$/i.test(f.name));
+  input.value = '';
+  if (files.length > 0) {
+    void addCompressedSnapshotFiles(files);
+  }
+}
+
+function handleVideoModalPaste(event: ClipboardEvent): void {
+  if (!isVideoModalOpen) return;
+  const items = Array.from(event.clipboardData?.items || []);
+  const imageFiles = items
+    .filter((item) => item.type.startsWith('image/'))
+    .map((item) => item.getAsFile())
+    .filter((f): f is File => f !== null);
+
+  if (imageFiles.length > 0) {
+    event.preventDefault();
+    void addCompressedSnapshotFiles(imageFiles);
+  }
+}
+
+function removeDraftSnapshot(snapId: string): void {
+  draftVideoSnapshots = draftVideoSnapshots.filter((s) => s.id !== snapId);
+  renderVideoModalSnapshots();
+}
+
+function updateDraftSnapshotCaption(snapId: string, caption: string): void {
+  const target = draftVideoSnapshots.find((s) => s.id === snapId);
+  if (target) {
+    target.caption = caption;
+  }
+}
+
+function getOrCreateLightboxRoot(): HTMLElement {
+  let root = document.getElementById('snapshot-lightbox-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'snapshot-lightbox-root';
+    root.className = 'fixed inset-0 z-[60] hidden';
+    document.body.appendChild(root);
+  }
+  return root;
+}
+
+function renderSnapshotLightbox(): void {
+  const root = getOrCreateLightboxRoot();
+  const video = activeLightboxVideoId ? state.videos.find((v) => v.id === activeLightboxVideoId) : null;
+  const snapshots = (video?.snapshots || []).filter((s) => isSafeImageDataUrl(s.dataUrl));
+
+  if (!video || snapshots.length === 0) {
+    closeSnapshotLightbox();
+    return;
+  }
+
+  const total = snapshots.length;
+  const safeIndex = ((activeLightboxIndex % total) + total) % total;
+  activeLightboxIndex = safeIndex;
+  const current = snapshots[safeIndex];
+
+  root.className = 'fixed inset-0 z-[60] flex items-center justify-center bg-black/90 backdrop-blur-sm p-4 modal-enter';
+  root.innerHTML = `
+    <div class="fixed inset-0" onclick="closeSnapshotLightbox()" aria-hidden="true"></div>
+    <button
+      type="button"
+      onclick="closeSnapshotLightbox()"
+      aria-label="Lightbox schließen"
+      title="Schließen (Esc)"
+      class="fixed top-4 right-4 z-20 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-ui safe-top"
+    >
+      <i data-lucide="x" class="w-5 h-5"></i>
+    </button>
+
+    ${
+      total > 1
+        ? `
+          <button
+            type="button"
+            onclick="stepSnapshotLightbox(-1)"
+            aria-label="Vorheriger Snapshot"
+            class="fixed left-3 sm:left-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-ui"
+          >
+            <i data-lucide="chevron-left" class="w-6 h-6"></i>
+          </button>
+          <button
+            type="button"
+            onclick="stepSnapshotLightbox(1)"
+            aria-label="Nächster Snapshot"
+            class="fixed right-3 sm:right-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-ui"
+          >
+            <i data-lucide="chevron-right" class="w-6 h-6"></i>
+          </button>
+        `
+        : ''
+    }
+
+    <div class="relative z-10 flex flex-col items-center max-w-[92vw] max-h-[88vh] pointer-events-none">
+      <img
+        src="${current.dataUrl}"
+        alt="${escapeHtml(current.caption || video.title)}"
+        class="max-h-[76vh] max-w-[90vw] object-contain rounded-xl shadow-2xl pointer-events-auto"
+      />
+      <div class="mt-3 text-center space-y-1 pointer-events-auto max-w-lg px-4">
+        ${
+          current.caption && current.caption.trim()
+            ? `<p class="text-sm font-medium text-white">${escapeHtml(current.caption.trim())}</p>`
+            : ''
+        }
+        <p class="text-xs text-white/70">${escapeHtml(video.title)}${total > 1 ? ` · ${safeIndex + 1} / ${total}` : ''}</p>
+      </div>
+    </div>
+  `;
+  refreshIcons();
+}
+
+function openSnapshotLightbox(videoId: string, index = 0): void {
+  activeLightboxVideoId = videoId;
+  activeLightboxIndex = index;
+  renderSnapshotLightbox();
+  document.addEventListener('keydown', handleLightboxKeydown);
+}
+
+function stepSnapshotLightbox(delta: number): void {
+  activeLightboxIndex += delta;
+  renderSnapshotLightbox();
+}
+
+function closeSnapshotLightbox(): void {
+  const root = document.getElementById('snapshot-lightbox-root');
+  if (root) {
+    root.className = 'fixed inset-0 z-[60] hidden';
+    root.innerHTML = '';
+  }
+  activeLightboxVideoId = null;
+  activeLightboxIndex = 0;
+  document.removeEventListener('keydown', handleLightboxKeydown);
+}
+
+function handleLightboxKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape') {
+    closeSnapshotLightbox();
+  } else if (e.key === 'ArrowLeft') {
+    stepSnapshotLightbox(-1);
+  } else if (e.key === 'ArrowRight') {
+    stepSnapshotLightbox(1);
+  }
 }
 
 function openVideoPlayerModal(videoId: string, startSeconds = 0): void {
@@ -2793,6 +3136,10 @@ function confirmInlineTechAdd(): void {
 
 function openVideoModal(videoId: string | null = null, focusAnalysis = false): void {
   const editing = videoId ? state.videos.find((v) => v.id === videoId) : null;
+  draftVideoSnapshots = (editing?.snapshots || [])
+    .filter((s) => isSafeImageDataUrl(s.dataUrl))
+    .slice(0, 4)
+    .map((s) => ({ ...s }));
   const analysisText =
     editing && editing.analysis
       ? editing.analysis
@@ -2919,6 +3266,34 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
           <textarea id="vid-analysis" rows="3" placeholder="0:40 Ausgangsposition und Gewichtsverteilung&#10;[1:25] Drill mit Alignment-Stick" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white">${escapeHtml(analysisText)}</textarea>
         </div>
 
+        <!-- Snapshots / Standbilder (max. 4) -->
+        <div class="rounded-xl bg-surface/80 border border-gray-200 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5 text-xs font-semibold text-charcoal">
+              <i data-lucide="camera" class="w-3.5 h-3.5 text-forest"></i>
+              <span>Snapshots / Standbilder (max. 4)</span>
+              <span id="vid-snapshots-count" class="text-muted font-normal tabular-nums">(${draftVideoSnapshots.length}/4)</span>
+            </div>
+            <label
+              id="vid-snapshot-upload-label"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs font-semibold text-forest hover:bg-mint/50 hover:border-forest/30 transition-ui cursor-pointer min-h-[36px]"
+            >
+              <i data-lucide="image-plus" class="w-3.5 h-3.5"></i>
+              <span>+ Bild auswählen</span>
+              <input
+                id="vid-snapshot-input"
+                type="file"
+                accept="image/*"
+                multiple
+                onchange="handleSnapshotFilesSelected(event)"
+                class="hidden"
+              />
+            </label>
+          </div>
+          <p class="text-[11px] text-muted">Auf dem Mac kannst du Screenshots im geöffneten Fenster auch direkt per <strong>Cmd + V</strong> einfügen.</p>
+          <div id="vid-snapshots-preview" class="grid grid-cols-2 gap-2.5"></div>
+        </div>
+
         <div class="space-y-1">
           <label class="flex items-center gap-2.5 text-sm text-charcoal cursor-pointer min-h-[40px]">
             <input id="vid-top-level" type="checkbox" ${!editing || isVideoTopLevel(editing) ? 'checked' : ''} class="w-5 h-5 accent-forest rounded" />
@@ -2938,6 +3313,10 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
     `
   );
 
+  isVideoModalOpen = true;
+  document.addEventListener('paste', handleVideoModalPaste);
+  renderVideoModalSnapshots();
+
   if (focusAnalysis) {
     window.setTimeout(() => document.getElementById('vid-analysis')?.focus(), 60);
   }
@@ -2955,6 +3334,14 @@ function submitVideoForm(e: Event, editId: string | null): void {
   const analysisRaw = (document.getElementById('vid-analysis') as HTMLTextAreaElement).value;
   const isTopLevel = (document.getElementById('vid-top-level') as HTMLInputElement).checked;
   const pinned = (document.getElementById('vid-pinned') as HTMLInputElement).checked;
+  const snapshots = draftVideoSnapshots
+    .filter((s) => isSafeImageDataUrl(s.dataUrl))
+    .slice(0, 4)
+    .map((s) => ({
+      id: s.id,
+      dataUrl: s.dataUrl,
+      caption: (s.caption || '').trim(),
+    }));
 
   const analysis = analysisRaw
     .split('\n')
@@ -2971,7 +3358,7 @@ function submitVideoForm(e: Event, editId: string | null): void {
   if (editId) {
     const idx = state.videos.findIndex((v) => v.id === editId);
     if (idx !== -1) {
-      state.videos[idx] = { ...state.videos[idx], title, url, pro, category, subcategory, situation, notes, analysis, isTopLevel, pinned };
+      state.videos[idx] = { ...state.videos[idx], title, url, pro, category, subcategory, situation, notes, analysis, snapshots, isTopLevel, pinned };
     }
     showToast('Video aktualisiert.');
   } else {
@@ -2986,6 +3373,7 @@ function submitVideoForm(e: Event, editId: string | null): void {
       tags: [],
       notes,
       analysis,
+      snapshots,
       isTopLevel,
       pinned,
     });
@@ -3440,6 +3828,12 @@ Object.assign(window, {
   removeTerm,
   toggleInlineTechAdd,
   confirmInlineTechAdd,
+  handleSnapshotFilesSelected,
+  removeDraftSnapshot,
+  updateDraftSnapshotCaption,
+  openSnapshotLightbox,
+  stepSnapshotLightbox,
+  closeSnapshotLightbox,
   openVideoPlayerModal,
   openVideoModal,
   submitVideoForm,
