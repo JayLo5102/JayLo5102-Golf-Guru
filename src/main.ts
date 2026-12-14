@@ -14,6 +14,7 @@ interface GolfVideo {
   pro: string;
   category: string;
   subcategory: string;
+  situation?: string;
   url: string;
   pinned: boolean;
   isTopLevel: boolean;
@@ -51,6 +52,8 @@ interface GolfRound {
 interface GolfGuruState {
   isCustomData: boolean;
   videos: GolfVideo[];
+  videoTechniques?: string[];
+  videoSituations?: string[];
   trainings: TrainingSession[];
   wedges: WedgeEntry[];
   rounds: GolfRound[];
@@ -87,12 +90,48 @@ const supabase: SupabaseClient | null = isSupabaseConfigured
 const STORAGE_KEY = 'golf_guru_data_v1';
 
 const VIDEO_CATEGORIES = [
-  'Basics',
   'CM',
-  'Driver',
+  'Driver/FW',
   'Eisen',
   'Wedges',
-  'Short Game',
+  'Putter',
+];
+
+const DEFAULT_VIDEO_TECHNIQUES = [
+  'Alignment',
+  'Backswing',
+  'Ballposition',
+  'Bounce & Turf Interaction',
+  'Chippen',
+  'Divot-Kontrolle',
+  'Downswing',
+  'Follow-Through',
+  'Griff',
+  'Impact',
+  'Pitchen',
+  'Posture',
+  'Setup',
+  'Tempo',
+];
+
+const DEFAULT_VIDEO_SITUATIONS = [
+  'Ball Above Feet',
+  'Ball Below Feet',
+  'Bergab (Downhill)',
+  'Bergauf (Uphill)',
+  'Bunker (nass)',
+  'Bunker (trocken)',
+  'Divot-Loch',
+  'Eingegraben',
+  'Fairway',
+  'Gegenwind',
+  'Hardpan',
+  'Nasses Gras',
+  'Regen',
+  'Rough (leicht)',
+  'Rough (trocken/tief)',
+  'Rückenwind',
+  'Seitenwind',
 ];
 
 const TRAINING_CATEGORIES = [
@@ -109,13 +148,16 @@ const TRAINING_CATEGORIES = [
 function createDefaultData(): GolfGuruState {
   return {
     isCustomData: false,
+    videoTechniques: [...DEFAULT_VIDEO_TECHNIQUES],
+    videoSituations: [...DEFAULT_VIDEO_SITUATIONS],
     videos: [
       {
         id: 'vid-1',
         title: 'Hüftrotation im Abschwung – der Schlüssel zu mehr Länge',
         pro: 'Markus Brandl',
-        category: 'Driver',
+        category: 'Driver/FW',
         subcategory: 'Downswing',
+        situation: 'Fairway',
         url: 'https://www.youtube.com/watch?v=xQ6vP0wJ0uQ',
         pinned: true,
         isTopLevel: true,
@@ -130,8 +172,9 @@ function createDefaultData(): GolfGuruState {
         id: 'vid-2',
         title: 'Der neutrale Griff in drei Schritten',
         pro: 'Markus Brandl',
-        category: 'Basics',
+        category: 'Eisen',
         subcategory: 'Griff',
+        situation: '',
         url: 'https://www.youtube.com/watch?v=9x5rP2eK0mY',
         pinned: false,
         isTopLevel: true,
@@ -143,8 +186,9 @@ function createDefaultData(): GolfGuruState {
         id: 'vid-3',
         title: 'Chip & Run mit dem Eisen 8',
         pro: 'Sandra Keller',
-        category: 'Short Game',
+        category: 'Eisen',
         subcategory: 'Chippen',
+        situation: '',
         url: 'https://www.youtube.com/watch?v=3vT8m4L1kQw',
         pinned: true,
         isTopLevel: true,
@@ -159,8 +203,9 @@ function createDefaultData(): GolfGuruState {
         id: 'vid-4',
         title: 'Konstante Längenkontrolle beim Putten',
         pro: 'Sandra Keller',
-        category: 'Short Game',
-        subcategory: 'Putting',
+        category: 'Putter',
+        subcategory: 'Tempo',
+        situation: '',
         url: 'https://www.youtube.com/watch?v=7yK2n9R4pLs',
         pinned: false,
         isTopLevel: true,
@@ -172,8 +217,9 @@ function createDefaultData(): GolfGuruState {
         id: 'vid-5',
         title: 'Sauberer Ball-Boden-Kontakt beim Pitch',
         pro: 'Markus Brandl',
-        category: 'Short Game',
+        category: 'Wedges',
         subcategory: 'Pitchen',
+        situation: 'Rough (leicht)',
         url: 'https://www.youtube.com/watch?v=5mN8q1W6zXc',
         pinned: false,
         isTopLevel: true,
@@ -186,7 +232,8 @@ function createDefaultData(): GolfGuruState {
         title: 'Par-5-Strategie: Clever vorlegen statt Risiko',
         pro: 'Tobias Weber',
         category: 'CM',
-        subcategory: 'Spielstrategie',
+        subcategory: 'Setup',
+        situation: 'Gegenwind',
         url: 'https://www.youtube.com/watch?v=2bH4k8P9vNr',
         pinned: false,
         isTopLevel: true,
@@ -269,7 +316,7 @@ function createDefaultData(): GolfGuruState {
 // =========================================================================
 let state: GolfGuruState = createDefaultData();
 let currentView: ViewId = 'overview';
-let videoFilter = 'Top-Level';
+let videoFilter = 'Top Level';
 let videoSearch = '';
 
 let currentUser: User | null = null;
@@ -322,16 +369,43 @@ function isVideoTopLevel(v: GolfVideo): boolean {
   return v.isTopLevel !== false;
 }
 
+function getVideoTechniques(): string[] {
+  const list = Array.isArray(state.videoTechniques) ? state.videoTechniques : DEFAULT_VIDEO_TECHNIQUES;
+  return [...list].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+}
+
+function getVideoSituations(): string[] {
+  const list = Array.isArray(state.videoSituations) ? state.videoSituations : DEFAULT_VIDEO_SITUATIONS;
+  return [...list].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+}
+
+function normalizeVideoCategory(cat: string, sub: string, title: string): string {
+  if (cat === 'Course Management') return 'CM';
+  if (cat === 'Driver') return 'Driver/FW';
+  if (cat === 'Basics') return 'Eisen';
+  if (cat === 'Short Game') {
+    return sub === 'Putting' || /putt/i.test(title) ? 'Putter' : 'Wedges';
+  }
+  return cat;
+}
+
 function normalizeState(snapshot: GolfGuruState): GolfGuruState {
+  const videoTechniques = Array.isArray(snapshot.videoTechniques)
+    ? Array.from(new Set(snapshot.videoTechniques.map((t) => String(t).trim()).filter(Boolean)))
+    : [...DEFAULT_VIDEO_TECHNIQUES];
+  const videoSituations = Array.isArray(snapshot.videoSituations)
+    ? Array.from(new Set(snapshot.videoSituations.map((s) => String(s).trim()).filter(Boolean)))
+    : [...DEFAULT_VIDEO_SITUATIONS];
+
   return {
     ...snapshot,
+    videoTechniques,
+    videoSituations,
     videos: snapshot.videos.map((v) => ({
       ...v,
-      category: v.category === 'Course Management' ? 'CM' : v.category,
-      subcategory:
-        v.subcategory === 'Taktik' || v.subcategory === 'Platzstrategie'
-          ? 'Spielstrategie'
-          : v.subcategory,
+      category: normalizeVideoCategory(v.category, v.subcategory || '', v.title || ''),
+      subcategory: v.subcategory || '',
+      situation: v.situation || '',
       isTopLevel: v.isTopLevel !== false,
     })),
   };
@@ -1580,9 +1654,9 @@ function renderVideosView(): string {
   });
 
   const filterButtons = [
-    { key: 'Top-Level', label: 'Top-Level', count: topLevelCount, icon: 'star' as string | null },
+    { key: 'Top Level', label: 'Top Level', count: topLevelCount, icon: 'star' as string | null },
     { key: 'Second Level', label: 'Second Level', count: secondLevelCount, icon: null as string | null },
-    { key: 'Range Fokus', label: 'Range Fokus', count: pinnedCount, icon: 'pin' as string | null },
+    { key: 'Range', label: 'Range', count: pinnedCount, icon: 'pin' as string | null },
     ...VIDEO_CATEGORIES.map((c) => ({ key: c, label: c, count: catCounts[c] || 0, icon: null as string | null })),
   ];
 
@@ -1594,6 +1668,7 @@ function renderVideosView(): string {
         v.pro,
         v.category,
         v.subcategory,
+        v.situation || '',
         v.notes,
         ...(v.analysis || []).map((a) => `${a.time} ${a.text}`),
       ]
@@ -1602,9 +1677,9 @@ function renderVideosView(): string {
       return haystack.includes(q);
     }
 
-    if (videoFilter === 'Top-Level') return isVideoTopLevel(v);
+    if (videoFilter === 'Top Level') return isVideoTopLevel(v);
     if (videoFilter === 'Second Level') return !isVideoTopLevel(v);
-    if (videoFilter === 'Range Fokus') return v.pinned && isVideoTopLevel(v);
+    if (videoFilter === 'Range') return v.pinned && isVideoTopLevel(v);
     return v.category === videoFilter && isVideoTopLevel(v);
   });
 
@@ -1615,14 +1690,24 @@ function renderVideosView(): string {
           <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-charcoal">YT-Videothek</h1>
           <p class="mt-1 text-sm text-muted">Technik-Videos deiner Teaching Pros – mit deinen eigenen Notizen.</p>
         </div>
-        <button
-          type="button"
-          onclick="openVideoModal()"
-          class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-forest text-white text-sm font-semibold hover:bg-forest-hover transition-ui min-h-[44px] whitespace-nowrap shrink-0"
-        >
-          <i data-lucide="plus" class="w-4 h-4"></i>
-          <span>Video hinzufügen</span>
-        </button>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onclick="openTermsModal('techniques')"
+            class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 text-charcoal text-sm font-medium hover:bg-mint/50 hover:border-forest/30 transition-ui min-h-[44px] whitespace-nowrap"
+          >
+            <i data-lucide="sliders-horizontal" class="w-4 h-4 text-forest"></i>
+            <span>Begriffe verwalten</span>
+          </button>
+          <button
+            type="button"
+            onclick="openVideoModal()"
+            class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-forest text-white text-sm font-semibold hover:bg-forest-hover transition-ui min-h-[44px] whitespace-nowrap"
+          >
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>Video hinzufügen</span>
+          </button>
+        </div>
       </div>
 
       <div class="space-y-3">
@@ -1681,7 +1766,7 @@ function renderVideosView(): string {
               <p class="text-xs text-muted mt-1">Passe deine Suche oder den Filter an oder füge ein neues Video hinzu.</p>
               <button
                 type="button"
-                onclick="setVideoFilter('${topLevelCount === 0 && secondLevelCount > 0 ? 'Second Level' : 'Top-Level'}'); handleVideoSearch('');"
+                onclick="setVideoFilter('${topLevelCount === 0 && secondLevelCount > 0 ? 'Second Level' : 'Top Level'}'); handleVideoSearch('');"
                 class="mt-4 px-4 py-2 rounded-xl bg-white border border-gray-200 text-xs font-semibold text-charcoal hover:bg-mint/40 transition-ui min-h-[44px]"
               >
                 Filter zurücksetzen
@@ -1706,6 +1791,9 @@ function renderVideoCard(v: GolfVideo): string {
     (item) => (item.time && item.time.trim()) || (item.text && item.text.trim())
   );
   const hasAnalysis = validAnalysis.length > 0;
+  const levelParts = [v.category, v.subcategory, v.situation]
+    .map((part) => (part || '').trim())
+    .filter((part) => part.length > 0);
 
   return `
     <article class="bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col">
@@ -1769,8 +1857,8 @@ function renderVideoCard(v: GolfVideo): string {
               <button
                 type="button"
                 onclick="toggleVideoPin('${v.id}')"
-                title="${v.pinned ? 'Aus Range Fokus entfernen' : 'Für Range Fokus anpinnen'}"
-                aria-label="${v.pinned ? 'Aus Range Fokus entfernen' : 'Für Range Fokus anpinnen'}"
+                title="${v.pinned ? 'Aus Range entfernen' : 'Für Range anpinnen'}"
+                aria-label="${v.pinned ? 'Aus Range entfernen' : 'Für Range anpinnen'}"
                 aria-pressed="${v.pinned ? 'true' : 'false'}"
                 class="w-7 h-7 rounded-lg flex items-center justify-center transition-ui ${
                   v.pinned
@@ -1783,10 +1871,15 @@ function renderVideoCard(v: GolfVideo): string {
             </div>
           </div>
 
-          <!-- Row 2: Category (left) & Subcategory (right) -->
-          <div class="flex items-center justify-between gap-2 text-[11px] font-medium text-forest mt-1">
-            <span class="truncate">${highlightText(v.category, videoSearch)}</span>
-            ${v.subcategory ? `<span class="truncate text-right opacity-85">${highlightText(v.subcategory, videoSearch)}</span>` : ''}
+          <!-- Row 2: Compact 3-Level Path (left-aligned with | separators) -->
+          <div class="text-[11px] font-medium text-forest flex flex-wrap items-center gap-x-1.5 mt-1">
+            ${levelParts
+              .map((part, idx) =>
+                idx > 0
+                  ? `<span class="text-forest/40" aria-hidden="true">|</span><span>${highlightText(part, videoSearch)}</span>`
+                  : `<span>${highlightText(part, videoSearch)}</span>`
+              )
+              .join('')}
           </div>
 
           <!-- Row 3: Full-Width Video Title -->
@@ -2307,7 +2400,7 @@ function toggleVideoPin(videoId: string): void {
   v.pinned = !v.pinned;
   saveState();
   renderActiveView();
-  showToast(v.pinned ? 'Video für Range Fokus angepinnt.' : 'Video aus Range Fokus entfernt.');
+  showToast(v.pinned ? 'Video für Range angepinnt.' : 'Video aus Range entfernt.');
 }
 
 function toggleVideoTopLevel(videoId: string): void {
@@ -2462,6 +2555,242 @@ function openVideoPlayerModal(videoId: string, startSeconds = 0): void {
   );
 }
 
+function openTermsModal(activeTab: 'techniques' | 'situations' = 'techniques', editingIndex: number | null = null): void {
+  const isTech = activeTab === 'techniques';
+  const items = isTech ? getVideoTechniques() : getVideoSituations();
+
+  showModal(
+    'Begriffe verwalten',
+    `
+      <div class="space-y-4">
+        <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-surface border border-gray-200" role="tablist">
+          <button
+            type="button"
+            onclick="openTermsModal('techniques')"
+            class="px-3 py-2 rounded-lg text-xs font-semibold transition-ui min-h-[38px] ${
+              isTech ? 'bg-forest text-white shadow-sm' : 'text-charcoal hover:bg-white'
+            }"
+          >
+            Technik & Schlagart (${getVideoTechniques().length})
+          </button>
+          <button
+            type="button"
+            onclick="openTermsModal('situations')"
+            class="px-3 py-2 rounded-lg text-xs font-semibold transition-ui min-h-[38px] ${
+              !isTech ? 'bg-forest text-white shadow-sm' : 'text-charcoal hover:bg-white'
+            }"
+          >
+            Situation & Balllage (${getVideoSituations().length})
+          </button>
+        </div>
+
+        <form onsubmit="submitAddTerm(event, '${activeTab}')" class="flex gap-2">
+          <input
+            id="new-term-input"
+            type="text"
+            required
+            autocomplete="off"
+            placeholder="${isTech ? 'Neue Technik / Schlagart...' : 'Neue Situation / Balllage...'}"
+            class="flex-1 min-w-0 px-3.5 py-2 rounded-xl bg-surface border border-gray-200 text-charcoal focus:outline-none focus:border-forest focus:bg-white"
+          />
+          <button
+            type="submit"
+            class="px-4 py-2 rounded-xl bg-forest text-white text-xs sm:text-sm font-semibold hover:bg-forest-hover transition-ui min-h-[44px] whitespace-nowrap shrink-0"
+          >
+            + Add
+          </button>
+        </form>
+
+        <div class="max-h-72 overflow-y-auto divide-y divide-gray-100 border border-gray-200 rounded-xl bg-white">
+          ${
+            items.length === 0
+              ? `<div class="p-6 text-center text-xs text-muted">Noch keine Begriffe vorhanden.</div>`
+              : items
+                  .map((term, idx) => {
+                    if (editingIndex === idx) {
+                      return `
+                        <form onsubmit="submitRenameTerm(event, '${activeTab}', ${idx})" class="p-2.5 flex items-center gap-2 bg-mint/40">
+                          <input
+                            id="rename-term-input"
+                            type="text"
+                            required
+                            autocomplete="off"
+                            value="${escapeHtml(term)}"
+                            class="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-white border border-forest/40 text-charcoal focus:outline-none focus:border-forest"
+                          />
+                          <button type="submit" class="px-3 py-1.5 rounded-lg bg-forest text-white text-xs font-semibold hover:bg-forest-hover min-h-[36px] shrink-0">Speichern</button>
+                          <button type="button" onclick="openTermsModal('${activeTab}')" class="px-2.5 py-1.5 rounded-lg bg-surface text-xs font-medium text-charcoal hover:bg-gray-200 min-h-[36px] shrink-0">Abbrechen</button>
+                        </form>
+                      `;
+                    }
+                    return `
+                      <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm">
+                        <span class="font-medium text-charcoal truncate">${escapeHtml(term)}</span>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onclick="openTermsModal('${activeTab}', ${idx})"
+                            class="px-2.5 py-1 rounded-lg text-xs font-medium text-forest bg-mint/60 hover:bg-mint transition-ui min-h-[32px]"
+                          >
+                            Bearbeiten
+                          </button>
+                          <button
+                            type="button"
+                            onclick="removeTerm('${activeTab}', ${idx})"
+                            class="px-2.5 py-1 rounded-lg text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 transition-ui min-h-[32px]"
+                          >
+                            Entfernen
+                          </button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')
+          }
+        </div>
+
+        <div class="pt-1 flex justify-end">
+          <button
+            type="button"
+            onclick="closeModal()"
+            class="px-5 py-2.5 rounded-xl bg-surface text-charcoal text-sm font-medium hover:bg-gray-200 transition-ui min-h-[44px]"
+          >
+            Fertig
+          </button>
+        </div>
+      </div>
+    `
+  );
+
+  if (editingIndex !== null) {
+    window.setTimeout(() => document.getElementById('rename-term-input')?.focus(), 50);
+  }
+}
+
+function submitAddTerm(e: Event, activeTab: 'techniques' | 'situations'): void {
+  e.preventDefault();
+  const input = document.getElementById('new-term-input') as HTMLInputElement | null;
+  const val = input ? input.value.trim() : '';
+  if (!val) return;
+
+  const currentList = activeTab === 'techniques' ? getVideoTechniques() : getVideoSituations();
+  if (currentList.some((x) => x.toLowerCase() === val.toLowerCase())) {
+    showToast('Dieser Begriff existiert bereits.', 'error');
+    return;
+  }
+
+  const updated = [...currentList, val].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+  if (activeTab === 'techniques') {
+    state.videoTechniques = updated;
+  } else {
+    state.videoSituations = updated;
+  }
+
+  saveState();
+  openTermsModal(activeTab);
+  showToast(`„${val}“ hinzugefügt.`);
+}
+
+function submitRenameTerm(e: Event, activeTab: 'techniques' | 'situations', idx: number): void {
+  e.preventDefault();
+  const input = document.getElementById('rename-term-input') as HTMLInputElement | null;
+  const nextVal = input ? input.value.trim() : '';
+  if (!nextVal) return;
+
+  const currentList = activeTab === 'techniques' ? getVideoTechniques() : getVideoSituations();
+  const oldVal = currentList[idx];
+  if (!oldVal) return;
+
+  if (currentList.some((x, i) => i !== idx && x.toLowerCase() === nextVal.toLowerCase())) {
+    showToast('Ein Begriff mit diesem Namen existiert bereits.', 'error');
+    return;
+  }
+
+  const updated = currentList
+    .map((x, i) => (i === idx ? nextVal : x))
+    .sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+
+  if (activeTab === 'techniques') {
+    state.videoTechniques = updated;
+    state.videos.forEach((v) => {
+      if ((v.subcategory || '').trim() === oldVal) {
+        v.subcategory = nextVal;
+      }
+    });
+  } else {
+    state.videoSituations = updated;
+    state.videos.forEach((v) => {
+      if ((v.situation || '').trim() === oldVal) {
+        v.situation = nextVal;
+      }
+    });
+  }
+
+  saveState();
+  renderActiveView();
+  openTermsModal(activeTab);
+  showToast(`„${oldVal}“ in „${nextVal}“ umbenannt.`);
+}
+
+function removeTerm(activeTab: 'techniques' | 'situations', idx: number): void {
+  const currentList = activeTab === 'techniques' ? getVideoTechniques() : getVideoSituations();
+  const target = currentList[idx];
+  if (!target) return;
+
+  const updated = currentList.filter((_, i) => i !== idx);
+  if (activeTab === 'techniques') {
+    state.videoTechniques = updated;
+  } else {
+    state.videoSituations = updated;
+  }
+
+  saveState();
+  openTermsModal(activeTab);
+  showToast(`„${target}“ entfernt.`);
+}
+
+function toggleInlineTechAdd(): void {
+  const row = document.getElementById('inline-tech-add-row');
+  if (!row) return;
+  const willShow = row.classList.contains('hidden');
+  row.classList.toggle('hidden', !willShow);
+  if (willShow) {
+    window.setTimeout(() => document.getElementById('inline-tech-input')?.focus(), 40);
+  }
+}
+
+function confirmInlineTechAdd(): void {
+  const input = document.getElementById('inline-tech-input') as HTMLInputElement | null;
+  const select = document.getElementById('vid-sub') as HTMLSelectElement | null;
+  const val = input ? input.value.trim() : '';
+  if (!val) {
+    showToast('Bitte gib einen Begriff ein.', 'error');
+    input?.focus();
+    return;
+  }
+
+  const currentList = getVideoTechniques();
+  const existing = currentList.find((x) => x.toLowerCase() === val.toLowerCase());
+  const finalVal = existing || val;
+  if (!existing) {
+    state.videoTechniques = [...currentList, val].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+    saveState();
+  }
+
+  if (select) {
+    const updatedList = getVideoTechniques();
+    select.innerHTML = [
+      '<option value="">– Keine –</option>',
+      ...updatedList.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`),
+    ].join('');
+    select.value = finalVal;
+  }
+
+  if (input) input.value = '';
+  document.getElementById('inline-tech-add-row')?.classList.add('hidden');
+  showToast(existing ? `„${finalVal}“ ausgewählt.` : `„${finalVal}“ hinzugefügt.`);
+}
+
 function openVideoModal(videoId: string | null = null, focusAnalysis = false): void {
   const editing = videoId ? state.videos.find((v) => v.id === videoId) : null;
   const analysisText =
@@ -2479,13 +2808,19 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
     )
   ).sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
 
-  const dynamicSubcategories = Array.from(
-    new Set(
-      state.videos
-        .map((v) => (v.subcategory || '').trim())
-        .filter((s) => s.length > 0)
-    )
-  ).sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+  const techniquesList = getVideoTechniques();
+  const currentSub = (editing?.subcategory || '').trim();
+  const techniqueOptions =
+    currentSub && !techniquesList.includes(currentSub)
+      ? [currentSub, ...techniquesList]
+      : techniquesList;
+
+  const situationsList = getVideoSituations();
+  const currentSit = (editing?.situation || '').trim();
+  const situationOptions =
+    currentSit && !situationsList.includes(currentSit)
+      ? [currentSit, ...situationsList]
+      : situationsList;
 
   showModal(
     editing ? 'Video bearbeiten' : 'Video hinzufügen',
@@ -2519,12 +2854,59 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
           </div>
         </div>
 
-        <div>
-          <label for="vid-sub" class="block text-xs font-semibold text-muted mb-1">Unterkategorie</label>
-          <input id="vid-sub" list="vid-sub-suggestions" type="text" autocomplete="off" value="${editing ? escapeHtml(editing.subcategory || '') : ''}" placeholder="Unterkategorie eingeben oder wählen" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
-          <datalist id="vid-sub-suggestions">
-            ${dynamicSubcategories.map((sub) => `<option value="${escapeHtml(sub)}"></option>`).join('')}
-          </datalist>
+        <div class="grid grid-cols-2 gap-3 items-start">
+          <div>
+            <div class="flex items-center justify-between gap-1 mb-1">
+              <label for="vid-sub" class="block text-xs font-semibold text-muted truncate">Technik / Schlagart</label>
+              <button
+                type="button"
+                onclick="toggleInlineTechAdd()"
+                title="Neuen Technik-Begriff hinzufügen"
+                aria-label="Neuen Technik-Begriff hinzufügen"
+                class="w-5 h-5 rounded-md bg-mint text-forest hover:bg-forest hover:text-white flex items-center justify-center transition-ui shrink-0"
+              >
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+            <select id="vid-sub" class="w-full px-3 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white">
+              <option value="">– Keine –</option>
+              ${techniqueOptions
+                .map(
+                  (t) =>
+                    `<option value="${escapeHtml(t)}" ${currentSub === t ? 'selected' : ''}>${escapeHtml(t)}</option>`
+                )
+                .join('')}
+            </select>
+            <div id="inline-tech-add-row" class="hidden mt-1.5 flex items-center gap-1.5">
+              <input
+                id="inline-tech-input"
+                type="text"
+                autocomplete="off"
+                placeholder="Neuer Begriff..."
+                class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-forest/40 focus:outline-none focus:border-forest"
+              />
+              <button
+                type="button"
+                onclick="confirmInlineTechAdd()"
+                class="px-2.5 py-1.5 rounded-lg bg-forest text-white text-xs font-semibold hover:bg-forest-hover shrink-0 min-h-[34px]"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label for="vid-situation" class="block text-xs font-semibold text-muted mb-1 truncate">Situation & Balllage</label>
+            <select id="vid-situation" class="w-full px-3 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white">
+              <option value="">– Keine –</option>
+              ${situationOptions
+                .map(
+                  (s) =>
+                    `<option value="${escapeHtml(s)}" ${currentSit === s ? 'selected' : ''}>${escapeHtml(s)}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
         </div>
 
         <div>
@@ -2544,7 +2926,7 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
           </label>
           <label class="flex items-center gap-2.5 text-sm text-charcoal cursor-pointer min-h-[40px]">
             <input id="vid-pinned" type="checkbox" ${editing && editing.pinned ? 'checked' : ''} class="w-5 h-5 accent-forest rounded" />
-            <span>Für Range Fokus anpinnen</span>
+            <span>Für Range anpinnen</span>
           </label>
         </div>
 
@@ -2567,7 +2949,8 @@ function submitVideoForm(e: Event, editId: string | null): void {
   const url = (document.getElementById('vid-url') as HTMLInputElement).value.trim();
   const pro = (document.getElementById('vid-pro') as HTMLInputElement).value.trim();
   const category = (document.getElementById('vid-cat') as HTMLSelectElement).value;
-  const subcategory = (document.getElementById('vid-sub') as HTMLInputElement).value.trim();
+  const subcategory = (document.getElementById('vid-sub') as HTMLSelectElement).value.trim();
+  const situation = (document.getElementById('vid-situation') as HTMLSelectElement).value.trim();
   const notes = (document.getElementById('vid-notes') as HTMLTextAreaElement).value.trim();
   const analysisRaw = (document.getElementById('vid-analysis') as HTMLTextAreaElement).value;
   const isTopLevel = (document.getElementById('vid-top-level') as HTMLInputElement).checked;
@@ -2588,7 +2971,7 @@ function submitVideoForm(e: Event, editId: string | null): void {
   if (editId) {
     const idx = state.videos.findIndex((v) => v.id === editId);
     if (idx !== -1) {
-      state.videos[idx] = { ...state.videos[idx], title, url, pro, category, subcategory, notes, analysis, isTopLevel, pinned };
+      state.videos[idx] = { ...state.videos[idx], title, url, pro, category, subcategory, situation, notes, analysis, isTopLevel, pinned };
     }
     showToast('Video aktualisiert.');
   } else {
@@ -2599,6 +2982,7 @@ function submitVideoForm(e: Event, editId: string | null): void {
       pro,
       category,
       subcategory,
+      situation,
       tags: [],
       notes,
       analysis,
@@ -3050,6 +3434,12 @@ Object.assign(window, {
   handleVideoSearch,
   toggleVideoPin,
   toggleVideoTopLevel,
+  openTermsModal,
+  submitAddTerm,
+  submitRenameTerm,
+  removeTerm,
+  toggleInlineTechAdd,
+  confirmInlineTechAdd,
   openVideoPlayerModal,
   openVideoModal,
   submitVideoForm,
