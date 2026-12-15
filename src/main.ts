@@ -1844,14 +1844,14 @@ function renderVideoCard(v: GolfVideo): string {
 
   return `
     <article data-video-card="${v.id}" class="bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col transition-shadow">
-      <!-- Compact Thumbnail (h-24 sm:h-28, proportional for 2-col mobile & 4-col desktop) -->
+      <!-- Compact Thumbnail (h-24 sm:h-28, opens embedded in-app player at 0s) -->
       <div class="relative h-24 sm:h-28 bg-sage overflow-hidden">
-        <a
-          href="${watchUrl}"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Auf YouTube ansehen: ${escapeHtml(v.title)}"
-          class="block w-full h-full relative group focus-visible:outline-2 focus-visible:outline-forest"
+        <button
+          type="button"
+          onclick="openVideoPlayerModal('${v.id}', 0)"
+          title="In der App abspielen: ${escapeHtml(v.title)}"
+          aria-label="Video in der App abspielen: ${escapeHtml(v.title)}"
+          class="block w-full h-full relative group focus-visible:outline-2 focus-visible:outline-forest cursor-pointer text-left"
         >
           ${
             ytId
@@ -1874,7 +1874,7 @@ function renderVideoCard(v: GolfVideo): string {
               <i data-lucide="play" class="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current ml-0.5"></i>
             </span>
           </span>
-        </a>
+        </button>
       </div>
 
       <!-- Compact Card Body -->
