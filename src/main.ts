@@ -1278,6 +1278,9 @@ function renderActiveView(): void {
       container.innerHTML = renderOverviewView();
   }
   refreshIcons();
+  if (currentView === 'videos') {
+    attachVideoGridDragHandlers();
+  }
   if (currentView === 'rounds') {
     attachChartInteractivity();
   }
@@ -1726,7 +1729,7 @@ function renderVideosView(): string {
             class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 text-charcoal text-sm font-medium hover:bg-mint/50 hover:border-forest/30 transition-ui min-h-[44px] whitespace-nowrap"
           >
             <i data-lucide="sliders-horizontal" class="w-4 h-4 text-forest"></i>
-            <span>Begriffe verwalten</span>
+            <span>Tags verwalten</span>
           </button>
           <button
             type="button"
@@ -1803,7 +1806,7 @@ function renderVideosView(): string {
             </div>
           `
           : `
-            <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4 items-start">
+            <div id="videos-grid" class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4 items-start">
               ${filteredVideos.map((v) => renderVideoCard(v)).join('')}
             </div>
           `
@@ -1825,7 +1828,7 @@ function renderVideoCard(v: GolfVideo): string {
     .filter((part) => part.length > 0);
 
   return `
-    <article class="bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col">
+    <article data-video-card="${v.id}" class="bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col transition-shadow">
       <!-- Compact Thumbnail (h-24 sm:h-28, proportional for 2-col mobile & 4-col desktop) -->
       <div class="relative h-24 sm:h-28 bg-sage overflow-hidden">
         <a
@@ -1862,12 +1865,23 @@ function renderVideoCard(v: GolfVideo): string {
       <!-- Compact Card Body -->
       <div class="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between space-y-2 sm:space-y-2.5">
         <div>
-          <!-- Row 1: Teaching Pro (left) + Star & Pin Icons (right) -->
+          <!-- Row 1: Grip Handle & Teaching Pro (left) + Star & Pin Icons (right) -->
           <div class="flex items-center justify-between gap-1.5">
-            <span class="inline-flex items-center gap-1 min-w-0 text-xs text-gray-500">
-              <i data-lucide="user" class="w-3 h-3 shrink-0"></i>
-              <span class="truncate">${highlightText(v.pro, videoSearch)}</span>
-            </span>
+            <div class="flex items-center gap-0.5 min-w-0">
+              <button
+                type="button"
+                data-video-drag-handle="${v.id}"
+                title="Video ziehen, um Reihenfolge zu ändern"
+                aria-label="Video verschieben"
+                class="w-5 h-7 -ml-1 flex items-center justify-center rounded text-gray-300 hover:text-gray-600 cursor-grab active:cursor-grabbing touch-none select-none shrink-0 transition-colors"
+              >
+                <i data-lucide="grip-vertical" class="w-3.5 h-3.5 pointer-events-none"></i>
+              </button>
+              <span class="inline-flex items-center gap-1 min-w-0 text-xs text-gray-500">
+                <i data-lucide="user" class="w-3 h-3 shrink-0"></i>
+                <span class="truncate">${highlightText(v.pro, videoSearch)}</span>
+              </span>
+            </div>
             <div class="flex items-center gap-1 shrink-0">
               <button
                 type="button"
@@ -2031,6 +2045,209 @@ function renderVideoCard(v: GolfVideo): string {
       </div>
     </article>
   `;
+}
+
+let cleanupActiveVideoDrag: ((commit: boolean) => void) | null = null;
+
+function reorderVideosFromFilteredOrder(oldIds: string[], newIds: string[]): void {
+  if (oldIds.length !== newIds.length || oldIds.length < 2) return;
+  const changed = oldIds.some((id, idx) => id !== newIds[idx]);
+  if (!changed) return;
+
+  const oldIdSet = new Set(oldIds);
+  const slotIndices: number[] = [];
+  const videoById = new Map<string, GolfVideo>();
+
+  state.videos.forEach((v, idx) => {
+    videoById.set(v.id, v);
+    if (oldIdSet.has(v.id)) {
+      slotIndices.push(idx);
+    }
+  });
+
+  if (slotIndices.length !== newIds.length) return;
+  const reorderedSubset = newIds
+    .map((id) => videoById.get(id))
+    .filter((v): v is GolfVideo => Boolean(v));
+  if (reorderedSubset.length !== slotIndices.length) return;
+
+  const nextVideos = [...state.videos];
+  slotIndices.forEach((slotIdx, i) => {
+    nextVideos[slotIdx] = reorderedSubset[i];
+  });
+
+  state.videos = nextVideos;
+  saveState();
+}
+
+function attachVideoGridDragHandlers(): void {
+  if (cleanupActiveVideoDrag) {
+    cleanupActiveVideoDrag(false);
+    cleanupActiveVideoDrag = null;
+  }
+
+  const grid = document.getElementById('videos-grid');
+  if (!grid) return;
+
+  grid.addEventListener('contextmenu', (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('[data-video-drag-handle]')) {
+      e.preventDefault();
+    }
+  });
+
+  grid.addEventListener('pointerdown', (e: PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    const handle = target?.closest<HTMLElement>('[data-video-drag-handle]');
+    if (!handle) return;
+
+    const draggedEl = handle.closest<HTMLElement>('[data-video-card]');
+    const draggedId = draggedEl?.dataset.videoCard;
+    if (!draggedEl || !draggedId) return;
+
+    const originalOrder = Array.from(grid.querySelectorAll<HTMLElement>('[data-video-card]')).map(
+      (el) => el.dataset.videoCard || ''
+    );
+    if (originalOrder.length < 2) return;
+
+    e.preventDefault();
+
+    if (cleanupActiveVideoDrag) {
+      cleanupActiveVideoDrag(false);
+    }
+
+    const draggedVideo = state.videos.find((v) => v.id === draggedId);
+    const activePointerId = e.pointerId;
+    let lastPointerY = e.clientY;
+    let lastSwapAt = 0;
+    let autoScrollRaf: number | null = null;
+
+    draggedEl.classList.add('opacity-60', 'ring-2', 'ring-[#1B4332]', 'shadow-lg', 'z-10');
+    document.body.classList.add('select-none');
+
+    // Compact floating drag preview following cursor/finger
+    const ghost = document.createElement('div');
+    ghost.className =
+      'fixed top-0 left-0 z-50 pointer-events-none w-52 rounded-xl bg-white/95 border border-[#1B4332] shadow-2xl px-2.5 py-2 flex items-center gap-2 opacity-90 backdrop-blur-sm';
+    ghost.innerHTML = `
+      <span class="w-2 h-2 rounded-full bg-[#1B4332] shrink-0"></span>
+      <span class="text-xs font-semibold text-charcoal truncate">${escapeHtml(draggedVideo?.title || 'Video')}</span>
+    `;
+    ghost.style.transform = `translate3d(${Math.round(e.clientX - 24)}px, ${Math.round(e.clientY - 28)}px, 0)`;
+    document.body.appendChild(ghost);
+
+    const runAutoScroll = () => {
+      const edge = 70;
+      let delta = 0;
+      if (lastPointerY < edge) {
+        delta = -Math.ceil(((edge - lastPointerY) / edge) * 14);
+      } else if (lastPointerY > window.innerHeight - edge) {
+        delta = Math.ceil(((lastPointerY - (window.innerHeight - edge)) / edge) * 14);
+      }
+      if (delta !== 0) {
+        window.scrollBy(0, delta);
+        autoScrollRaf = window.requestAnimationFrame(runAutoScroll);
+      } else {
+        autoScrollRaf = null;
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
+      ev.preventDefault();
+      lastPointerY = ev.clientY;
+      ghost.style.transform = `translate3d(${Math.round(ev.clientX - 24)}px, ${Math.round(ev.clientY - 28)}px, 0)`;
+
+      if (
+        (lastPointerY < 70 || lastPointerY > window.innerHeight - 70) &&
+        autoScrollRaf === null
+      ) {
+        autoScrollRaf = window.requestAnimationFrame(runAutoScroll);
+      }
+
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+      const targetCard = hit?.closest<HTMLElement>('[data-video-card]') || null;
+      if (!targetCard || targetCard === draggedEl || !grid.contains(targetCard)) return;
+
+      const now = performance.now();
+      if (now - lastSwapAt < 110) return;
+
+      // Move sibling cards around draggedEl so draggedEl stays attached in the DOM (WebKit/iOS touch safe)
+      const isFollowing =
+        (draggedEl.compareDocumentPosition(targetCard) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      if (isFollowing) {
+        const toMoveBefore: Element[] = [];
+        let cursor = draggedEl.nextElementSibling;
+        while (cursor) {
+          toMoveBefore.push(cursor);
+          if (cursor === targetCard) break;
+          cursor = cursor.nextElementSibling;
+        }
+        toMoveBefore.forEach((node) => draggedEl.before(node));
+      } else {
+        const toMoveAfter: Element[] = [];
+        let cursor: Element | null = targetCard;
+        while (cursor && cursor !== draggedEl) {
+          toMoveAfter.push(cursor);
+          cursor = cursor.nextElementSibling;
+        }
+        if (toMoveAfter.length > 0) {
+          draggedEl.after(...toMoveAfter);
+        }
+      }
+      lastSwapAt = now;
+    };
+
+    const finishDrag = (commit: boolean) => {
+      if (autoScrollRaf !== null) {
+        window.cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = null;
+      }
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('keydown', onKeyDown);
+
+      ghost.remove();
+      draggedEl.classList.remove('opacity-60', 'ring-2', 'ring-[#1B4332]', 'shadow-lg', 'z-10');
+      document.body.classList.remove('select-none');
+
+      if (cleanupActiveVideoDrag === finishDrag) {
+        cleanupActiveVideoDrag = null;
+      }
+
+      if (commit && grid.isConnected) {
+        const newOrder = Array.from(grid.querySelectorAll<HTMLElement>('[data-video-card]')).map(
+          (el) => el.dataset.videoCard || ''
+        );
+        reorderVideosFromFilteredOrder(originalOrder, newOrder);
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
+      finishDrag(true);
+    };
+
+    const onPointerCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
+      finishDrag(false);
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        finishDrag(false);
+        renderActiveView();
+      }
+    };
+
+    cleanupActiveVideoDrag = finishDrag;
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('keydown', onKeyDown);
+  });
 }
 
 function renderTrainingView(): string {
@@ -2544,6 +2761,10 @@ function showModal(title: string, bodyHtml: string, maxWidthClass = 'sm:max-w-lg
 }
 
 function closeModal(): void {
+  if (cleanupActiveSnapshotDrag) {
+    cleanupActiveSnapshotDrag(false);
+    cleanupActiveSnapshotDrag = null;
+  }
   const root = document.getElementById('modal-root');
   if (!root) return;
   isVideoModalOpen = false;
@@ -2596,7 +2817,14 @@ function compressImageToJpeg(file: Blob, maxWidth = 750, quality = 0.75): Promis
   });
 }
 
+let cleanupActiveSnapshotDrag: ((commit: boolean) => void) | null = null;
+
 function renderVideoModalSnapshots(): void {
+  if (cleanupActiveSnapshotDrag) {
+    cleanupActiveSnapshotDrag(false);
+    cleanupActiveSnapshotDrag = null;
+  }
+
   const container = document.getElementById('vid-snapshots-preview');
   const countLabel = document.getElementById('vid-snapshots-count');
   const uploadBtn = document.getElementById('vid-snapshot-upload-label');
@@ -2617,15 +2845,30 @@ function renderVideoModalSnapshots(): void {
   }
 
   container.innerHTML = draftVideoSnapshots
-    .map(
-      (snap) => `
-        <div class="relative rounded-xl border border-gray-200 bg-surface p-2 space-y-1.5">
-          <div class="relative">
+    .map((snap, idx) => {
+      const isFirst = idx === 0;
+      const isLast = idx === draftVideoSnapshots.length - 1;
+      return `
+        <div
+          data-snapshot-tile="${snap.id}"
+          class="relative rounded-xl border border-gray-200 bg-surface p-2 space-y-1.5 transition-all"
+        >
+          <div
+            data-snapshot-mouse-drag="${snap.id}"
+            class="relative sm:cursor-grab sm:active:cursor-grabbing"
+          >
             <img
               src="${snap.dataUrl}"
-              alt="${escapeHtml(snap.caption || 'Snapshot')}"
-              class="w-full h-24 object-cover rounded-lg bg-white border border-gray-200"
+              alt="${escapeHtml(snap.caption || `Snapshot ${idx + 1}`)}"
+              draggable="false"
+              class="w-full h-24 object-cover rounded-lg bg-white border border-gray-200 select-none"
             />
+            <span
+              class="absolute top-1.5 left-1.5 w-5 h-5 rounded-md bg-charcoal/85 text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-sm pointer-events-none"
+              aria-label="Position ${idx + 1}"
+            >
+              ${idx + 1}
+            </span>
             <button
               type="button"
               onclick="removeDraftSnapshot('${snap.id}')"
@@ -2633,7 +2876,7 @@ function renderVideoModalSnapshots(): void {
               title="Entfernen"
               class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-charcoal/85 text-white hover:bg-red-600 flex items-center justify-center shadow-sm transition-ui"
             >
-              <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
             </button>
           </div>
           <input
@@ -2644,12 +2887,207 @@ function renderVideoModalSnapshots(): void {
             placeholder="z. B. Setup, Impact..."
             class="w-full px-2.5 py-1.5 rounded-lg bg-white border border-gray-200 text-xs text-charcoal placeholder:text-muted focus:outline-none focus:border-forest"
           />
+          <div class="flex items-center justify-between gap-1.5 pt-0.5">
+            <button
+              type="button"
+              data-snapshot-drag-handle="${snap.id}"
+              title="Snapshot ziehen, um Reihenfolge zu ändern"
+              aria-label="Snapshot verschieben"
+              class="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] text-gray-400 hover:text-gray-700 hover:bg-white cursor-grab active:cursor-grabbing touch-none select-none transition-colors"
+            >
+              <i data-lucide="grip-vertical" class="w-3.5 h-3.5 pointer-events-none"></i>
+              <span class="hidden sm:inline pointer-events-none">Ziehen</span>
+            </button>
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                onclick="moveDraftSnapshot('${snap.id}', -1)"
+                ${isFirst ? 'disabled' : ''}
+                title="Nach links verschieben"
+                aria-label="Snapshot nach links verschieben"
+                class="w-7 h-7 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-charcoal transition-ui ${
+                  isFirst
+                    ? 'opacity-35 cursor-not-allowed'
+                    : 'hover:bg-mint/60 hover:border-forest/40 hover:text-forest cursor-pointer'
+                }"
+              >
+                <i data-lucide="arrow-left" class="w-3.5 h-3.5 pointer-events-none"></i>
+              </button>
+              <button
+                type="button"
+                onclick="moveDraftSnapshot('${snap.id}', 1)"
+                ${isLast ? 'disabled' : ''}
+                title="Nach rechts verschieben"
+                aria-label="Snapshot nach rechts verschieben"
+                class="w-7 h-7 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-charcoal transition-ui ${
+                  isLast
+                    ? 'opacity-35 cursor-not-allowed'
+                    : 'hover:bg-mint/60 hover:border-forest/40 hover:text-forest cursor-pointer'
+                }"
+              >
+                <i data-lucide="arrow-right" class="w-3.5 h-3.5 pointer-events-none"></i>
+              </button>
+            </div>
+          </div>
         </div>
-      `
-    )
+      `;
+    })
     .join('');
 
   refreshIcons();
+  attachSnapshotModalDragHandlers();
+}
+
+function attachSnapshotModalDragHandlers(): void {
+  const container = document.getElementById('vid-snapshots-preview');
+  if (!container || container.dataset.dragBound === '1') return;
+  container.dataset.dragBound = '1';
+
+  container.addEventListener('contextmenu', (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('[data-snapshot-drag-handle]')) {
+      e.preventDefault();
+    }
+  });
+
+  container.addEventListener('pointerdown', (e: PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (draftVideoSnapshots.length < 2) return;
+
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    // Allow touch/mouse drag via grip handle, plus mouse drag via image area (excluding buttons/inputs)
+    const isHandle = Boolean(target.closest('[data-snapshot-drag-handle]'));
+    const isMouseImageArea =
+      e.pointerType === 'mouse' &&
+      Boolean(target.closest('[data-snapshot-mouse-drag]')) &&
+      !target.closest('button, input');
+    if (!isHandle && !isMouseImageArea) return;
+
+    const draggedEl = target.closest<HTMLElement>('[data-snapshot-tile]');
+    const draggedId = draggedEl?.dataset.snapshotTile;
+    if (!draggedEl || !draggedId) return;
+
+    const originalOrder = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-snapshot-tile]')
+    ).map((el) => el.dataset.snapshotTile || '');
+    if (originalOrder.length < 2) return;
+
+    e.preventDefault();
+    if (cleanupActiveSnapshotDrag) {
+      cleanupActiveSnapshotDrag(false);
+    }
+
+    const activePointerId = e.pointerId;
+    const draggedIdx = draftVideoSnapshots.findIndex((s) => s.id === draggedId);
+    const draggedSnap = draggedIdx >= 0 ? draftVideoSnapshots[draggedIdx] : null;
+    let lastSwapAt = 0;
+
+    draggedEl.classList.add('opacity-60', 'ring-2', 'ring-[#1B4332]', 'bg-mint/30', 'z-10');
+    document.body.classList.add('select-none');
+
+    const ghost = document.createElement('div');
+    ghost.className =
+      'fixed top-0 left-0 z-[70] pointer-events-none w-36 rounded-xl bg-white/95 border-2 border-[#1B4332] shadow-2xl p-1.5 flex items-center gap-2 opacity-95';
+    ghost.innerHTML = `
+      ${
+        draggedSnap && isSafeImageDataUrl(draggedSnap.dataUrl)
+          ? `<img src="${draggedSnap.dataUrl}" alt="" class="w-9 h-9 rounded-md object-cover shrink-0" />`
+          : ''
+      }
+      <span class="text-xs font-semibold text-charcoal truncate">${escapeHtml(
+        draggedSnap?.caption || `Snapshot ${draggedIdx + 1}`
+      )}</span>
+    `;
+    ghost.style.transform = `translate3d(${Math.round(e.clientX - 24)}px, ${Math.round(e.clientY - 24)}px, 0)`;
+    document.body.appendChild(ghost);
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
+      ev.preventDefault();
+      ghost.style.transform = `translate3d(${Math.round(ev.clientX - 24)}px, ${Math.round(ev.clientY - 24)}px, 0)`;
+
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+      const targetTile = hit?.closest<HTMLElement>('[data-snapshot-tile]') || null;
+      if (!targetTile || targetTile === draggedEl || !container.contains(targetTile)) return;
+
+      const now = performance.now();
+      if (now - lastSwapAt < 90) return;
+
+      const isFollowing =
+        (draggedEl.compareDocumentPosition(targetTile) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      if (isFollowing) {
+        const toMoveBefore: Element[] = [];
+        let cursor = draggedEl.nextElementSibling;
+        while (cursor) {
+          toMoveBefore.push(cursor);
+          if (cursor === targetTile) break;
+          cursor = cursor.nextElementSibling;
+        }
+        toMoveBefore.forEach((node) => draggedEl.before(node));
+      } else {
+        const toMoveAfter: Element[] = [];
+        let cursor: Element | null = targetTile;
+        while (cursor && cursor !== draggedEl) {
+          toMoveAfter.push(cursor);
+          cursor = cursor.nextElementSibling;
+        }
+        if (toMoveAfter.length > 0) {
+          draggedEl.after(...toMoveAfter);
+        }
+      }
+      lastSwapAt = now;
+    };
+
+    const finishDrag = (commit: boolean) => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+
+      ghost.remove();
+      draggedEl.classList.remove('opacity-60', 'ring-2', 'ring-[#1B4332]', 'bg-mint/30', 'z-10');
+      document.body.classList.remove('select-none');
+
+      if (cleanupActiveSnapshotDrag === finishDrag) {
+        cleanupActiveSnapshotDrag = null;
+      }
+
+      if (commit && container.isConnected) {
+        const newOrder = Array.from(
+          container.querySelectorAll<HTMLElement>('[data-snapshot-tile]')
+        ).map((el) => el.dataset.snapshotTile || '');
+        const changed =
+          newOrder.length === originalOrder.length &&
+          newOrder.some((id, idx) => id !== originalOrder[idx]);
+        if (changed) {
+          const byId = new Map(draftVideoSnapshots.map((s) => [s.id, s]));
+          const reordered = newOrder
+            .map((id) => byId.get(id))
+            .filter((s): s is VideoSnapshot => Boolean(s));
+          if (reordered.length === draftVideoSnapshots.length) {
+            draftVideoSnapshots = reordered;
+          }
+        }
+        renderVideoModalSnapshots();
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
+      finishDrag(true);
+    };
+
+    const onPointerCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== activePointerId) return;
+      finishDrag(false);
+    };
+
+    cleanupActiveSnapshotDrag = finishDrag;
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+  });
 }
 
 async function addCompressedSnapshotFiles(files: File[]): Promise<void> {
@@ -2709,6 +3147,18 @@ function handleVideoModalPaste(event: ClipboardEvent): void {
     event.preventDefault();
     void addCompressedSnapshotFiles(imageFiles);
   }
+}
+
+function moveDraftSnapshot(snapId: string, direction: -1 | 1): void {
+  const idx = draftVideoSnapshots.findIndex((s) => s.id === snapId);
+  if (idx < 0) return;
+  const targetIdx = idx + direction;
+  if (targetIdx < 0 || targetIdx >= draftVideoSnapshots.length) return;
+  const next = [...draftVideoSnapshots];
+  const [moved] = next.splice(idx, 1);
+  next.splice(targetIdx, 0, moved);
+  draftVideoSnapshots = next;
+  renderVideoModalSnapshots();
 }
 
 function removeDraftSnapshot(snapId: string): void {
@@ -2903,7 +3353,7 @@ function openTermsModal(activeTab: 'techniques' | 'situations' = 'techniques', e
   const items = isTech ? getVideoTechniques() : getVideoSituations();
 
   showModal(
-    'Begriffe verwalten',
+    'Tags verwalten',
     `
       <div class="space-y-4">
         <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-surface border border-gray-200" role="tablist">
@@ -2947,7 +3397,7 @@ function openTermsModal(activeTab: 'techniques' | 'situations' = 'techniques', e
         <div class="max-h-72 overflow-y-auto divide-y divide-gray-100 border border-gray-200 rounded-xl bg-white">
           ${
             items.length === 0
-              ? `<div class="p-6 text-center text-xs text-muted">Noch keine Begriffe vorhanden.</div>`
+              ? `<div class="p-6 text-center text-xs text-muted">Noch keine Tags vorhanden.</div>`
               : items
                   .map((term, idx) => {
                     if (editingIndex === idx) {
@@ -3829,6 +4279,7 @@ Object.assign(window, {
   toggleInlineTechAdd,
   confirmInlineTechAdd,
   handleSnapshotFilesSelected,
+  moveDraftSnapshot,
   removeDraftSnapshot,
   updateDraftSnapshotCaption,
   openSnapshotLightbox,
