@@ -59,6 +59,7 @@ interface GolfRound {
 interface GolfGuruState {
   isCustomData: boolean;
   videos: GolfVideo[];
+  videoPros?: string[];
   videoTechniques?: string[];
   videoSituations?: string[];
   trainings: TrainingSession[];
@@ -155,6 +156,7 @@ const TRAINING_CATEGORIES = [
 function createDefaultData(): GolfGuruState {
   return {
     isCustomData: false,
+    videoPros: ['Markus Brandl', 'Sandra Keller', 'Tobias Weber'],
     videoTechniques: [...DEFAULT_VIDEO_TECHNIQUES],
     videoSituations: [...DEFAULT_VIDEO_SITUATIONS],
     videos: [
@@ -380,6 +382,13 @@ function isVideoTopLevel(v: GolfVideo): boolean {
   return v.isTopLevel !== false;
 }
 
+function getVideoPros(): string[] {
+  const list = Array.isArray(state.videoPros)
+    ? state.videoPros
+    : Array.from(new Set(state.videos.map((v) => String(v.pro || '').trim()).filter(Boolean)));
+  return [...list].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+}
+
 function getVideoTechniques(): string[] {
   const list = Array.isArray(state.videoTechniques) ? state.videoTechniques : DEFAULT_VIDEO_TECHNIQUES;
   return [...list].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
@@ -408,6 +417,11 @@ function isSafeImageDataUrl(url: unknown): url is string {
 }
 
 function normalizeState(snapshot: GolfGuruState): GolfGuruState {
+  const videoPros = Array.isArray(snapshot.videoPros)
+    ? Array.from(new Set(snapshot.videoPros.map((p) => String(p).trim()).filter(Boolean)))
+    : Array.from(
+        new Set(snapshot.videos.map((v) => String(v.pro || '').trim()).filter(Boolean))
+      ).sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
   const videoTechniques = Array.isArray(snapshot.videoTechniques)
     ? Array.from(new Set(snapshot.videoTechniques.map((t) => String(t).trim()).filter(Boolean)))
     : [...DEFAULT_VIDEO_TECHNIQUES];
@@ -417,6 +431,7 @@ function normalizeState(snapshot: GolfGuruState): GolfGuruState {
 
   return {
     ...snapshot,
+    videoPros,
     videoTechniques,
     videoSituations,
     videos: snapshot.videos.map((v) => ({
@@ -1725,7 +1740,7 @@ function renderVideosView(): string {
         <div class="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onclick="openTermsModal('techniques')"
+            onclick="openTermsModal('pros')"
             class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 text-charcoal text-sm font-medium hover:bg-mint/50 hover:border-forest/30 transition-ui min-h-[44px] whitespace-nowrap"
           >
             <i data-lucide="sliders-horizontal" class="w-4 h-4 text-forest"></i>
@@ -3348,19 +3363,44 @@ function openVideoPlayerModal(videoId: string, startSeconds = 0): void {
   );
 }
 
-function openTermsModal(activeTab: 'techniques' | 'situations' = 'techniques', editingIndex: number | null = null): void {
+type TermsModalTab = 'pros' | 'techniques' | 'situations';
+
+function getTermListForTab(activeTab: TermsModalTab): string[] {
+  if (activeTab === 'pros') return getVideoPros();
+  if (activeTab === 'techniques') return getVideoTechniques();
+  return getVideoSituations();
+}
+
+function openTermsModal(activeTab: TermsModalTab = 'pros', editingIndex: number | null = null): void {
+  const isPros = activeTab === 'pros';
   const isTech = activeTab === 'techniques';
-  const items = isTech ? getVideoTechniques() : getVideoSituations();
+  const isSit = activeTab === 'situations';
+  const items = getTermListForTab(activeTab);
+
+  const placeholderText = isPros
+    ? 'Neuer Teaching Pro...'
+    : isTech
+    ? 'Neue Technik / Schlagart...'
+    : 'Neue Situation / Balllage...';
 
   showModal(
     'Tags verwalten',
     `
       <div class="space-y-4">
-        <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-surface border border-gray-200" role="tablist">
+        <div class="flex flex-wrap gap-1.5 p-1 rounded-xl bg-surface border border-gray-200" role="tablist">
+          <button
+            type="button"
+            onclick="openTermsModal('pros')"
+            class="flex-1 min-w-fit px-3 py-2 rounded-lg text-xs font-semibold transition-ui min-h-[38px] whitespace-nowrap ${
+              isPros ? 'bg-forest text-white shadow-sm' : 'text-charcoal hover:bg-white'
+            }"
+          >
+            Teaching Pro (${getVideoPros().length})
+          </button>
           <button
             type="button"
             onclick="openTermsModal('techniques')"
-            class="px-3 py-2 rounded-lg text-xs font-semibold transition-ui min-h-[38px] ${
+            class="flex-1 min-w-fit px-3 py-2 rounded-lg text-xs font-semibold transition-ui min-h-[38px] whitespace-nowrap ${
               isTech ? 'bg-forest text-white shadow-sm' : 'text-charcoal hover:bg-white'
             }"
           >
@@ -3369,8 +3409,8 @@ function openTermsModal(activeTab: 'techniques' | 'situations' = 'techniques', e
           <button
             type="button"
             onclick="openTermsModal('situations')"
-            class="px-3 py-2 rounded-lg text-xs font-semibold transition-ui min-h-[38px] ${
-              !isTech ? 'bg-forest text-white shadow-sm' : 'text-charcoal hover:bg-white'
+            class="flex-1 min-w-fit px-3 py-2 rounded-lg text-xs font-semibold transition-ui min-h-[38px] whitespace-nowrap ${
+              isSit ? 'bg-forest text-white shadow-sm' : 'text-charcoal hover:bg-white'
             }"
           >
             Situation & Balllage (${getVideoSituations().length})
@@ -3383,7 +3423,7 @@ function openTermsModal(activeTab: 'techniques' | 'situations' = 'techniques', e
             type="text"
             required
             autocomplete="off"
-            placeholder="${isTech ? 'Neue Technik / Schlagart...' : 'Neue Situation / Balllage...'}"
+            placeholder="${placeholderText}"
             class="flex-1 min-w-0 px-3.5 py-2 rounded-xl bg-surface border border-gray-200 text-charcoal focus:outline-none focus:border-forest focus:bg-white"
           />
           <button
@@ -3452,7 +3492,8 @@ function openTermsModal(activeTab: 'techniques' | 'situations' = 'techniques', e
           </button>
         </div>
       </div>
-    `
+    `,
+    'sm:max-w-xl'
   );
 
   if (editingIndex !== null) {
@@ -3460,20 +3501,25 @@ function openTermsModal(activeTab: 'techniques' | 'situations' = 'techniques', e
   }
 }
 
-function submitAddTerm(e: Event, activeTab: 'techniques' | 'situations'): void {
+function submitAddTerm(e: Event, activeTab: TermsModalTab): void {
   e.preventDefault();
   const input = document.getElementById('new-term-input') as HTMLInputElement | null;
   const val = input ? input.value.trim() : '';
   if (!val) return;
 
-  const currentList = activeTab === 'techniques' ? getVideoTechniques() : getVideoSituations();
+  const currentList = getTermListForTab(activeTab);
   if (currentList.some((x) => x.toLowerCase() === val.toLowerCase())) {
-    showToast('Dieser Begriff existiert bereits.', 'error');
+    showToast(
+      activeTab === 'pros' ? 'Dieser Teaching Pro existiert bereits.' : 'Dieser Begriff existiert bereits.',
+      'error'
+    );
     return;
   }
 
   const updated = [...currentList, val].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
-  if (activeTab === 'techniques') {
+  if (activeTab === 'pros') {
+    state.videoPros = updated;
+  } else if (activeTab === 'techniques') {
     state.videoTechniques = updated;
   } else {
     state.videoSituations = updated;
@@ -3484,18 +3530,18 @@ function submitAddTerm(e: Event, activeTab: 'techniques' | 'situations'): void {
   showToast(`„${val}“ hinzugefügt.`);
 }
 
-function submitRenameTerm(e: Event, activeTab: 'techniques' | 'situations', idx: number): void {
+function submitRenameTerm(e: Event, activeTab: TermsModalTab, idx: number): void {
   e.preventDefault();
   const input = document.getElementById('rename-term-input') as HTMLInputElement | null;
   const nextVal = input ? input.value.trim() : '';
   if (!nextVal) return;
 
-  const currentList = activeTab === 'techniques' ? getVideoTechniques() : getVideoSituations();
+  const currentList = getTermListForTab(activeTab);
   const oldVal = currentList[idx];
   if (!oldVal) return;
 
   if (currentList.some((x, i) => i !== idx && x.toLowerCase() === nextVal.toLowerCase())) {
-    showToast('Ein Begriff mit diesem Namen existiert bereits.', 'error');
+    showToast('Ein Eintrag mit diesem Namen existiert bereits.', 'error');
     return;
   }
 
@@ -3503,7 +3549,14 @@ function submitRenameTerm(e: Event, activeTab: 'techniques' | 'situations', idx:
     .map((x, i) => (i === idx ? nextVal : x))
     .sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
 
-  if (activeTab === 'techniques') {
+  if (activeTab === 'pros') {
+    state.videoPros = updated;
+    state.videos.forEach((v) => {
+      if ((v.pro || '').trim() === oldVal) {
+        v.pro = nextVal;
+      }
+    });
+  } else if (activeTab === 'techniques') {
     state.videoTechniques = updated;
     state.videos.forEach((v) => {
       if ((v.subcategory || '').trim() === oldVal) {
@@ -3525,13 +3578,15 @@ function submitRenameTerm(e: Event, activeTab: 'techniques' | 'situations', idx:
   showToast(`„${oldVal}“ in „${nextVal}“ umbenannt.`);
 }
 
-function removeTerm(activeTab: 'techniques' | 'situations', idx: number): void {
-  const currentList = activeTab === 'techniques' ? getVideoTechniques() : getVideoSituations();
+function removeTerm(activeTab: TermsModalTab, idx: number): void {
+  const currentList = getTermListForTab(activeTab);
   const target = currentList[idx];
   if (!target) return;
 
   const updated = currentList.filter((_, i) => i !== idx);
-  if (activeTab === 'techniques') {
+  if (activeTab === 'pros') {
+    state.videoPros = updated;
+  } else if (activeTab === 'techniques') {
     state.videoTechniques = updated;
   } else {
     state.videoSituations = updated;
@@ -3540,6 +3595,48 @@ function removeTerm(activeTab: 'techniques' | 'situations', idx: number): void {
   saveState();
   openTermsModal(activeTab);
   showToast(`„${target}“ entfernt.`);
+}
+
+function toggleInlineProAdd(): void {
+  const row = document.getElementById('inline-pro-add-row');
+  if (!row) return;
+  const willShow = row.classList.contains('hidden');
+  row.classList.toggle('hidden', !willShow);
+  if (willShow) {
+    window.setTimeout(() => document.getElementById('inline-pro-input')?.focus(), 40);
+  }
+}
+
+function confirmInlineProAdd(): void {
+  const input = document.getElementById('inline-pro-input') as HTMLInputElement | null;
+  const select = document.getElementById('vid-pro') as HTMLSelectElement | null;
+  const val = input ? input.value.trim() : '';
+  if (!val) {
+    showToast('Bitte gib einen Teaching Pro ein.', 'error');
+    input?.focus();
+    return;
+  }
+
+  const currentList = getVideoPros();
+  const existing = currentList.find((x) => x.toLowerCase() === val.toLowerCase());
+  const finalVal = existing || val;
+  if (!existing) {
+    state.videoPros = [...currentList, val].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+    saveState();
+  }
+
+  if (select) {
+    const updatedList = getVideoPros();
+    select.innerHTML = [
+      '<option value="">– Teaching Pro wählen –</option>',
+      ...updatedList.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`),
+    ].join('');
+    select.value = finalVal;
+  }
+
+  if (input) input.value = '';
+  document.getElementById('inline-pro-add-row')?.classList.add('hidden');
+  showToast(existing ? `„${finalVal}“ ausgewählt.` : `„${finalVal}“ hinzugefügt.`);
 }
 
 function toggleInlineTechAdd(): void {
@@ -3597,13 +3694,12 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
           .join('\n')
       : '';
 
-  const dynamicPros = Array.from(
-    new Set(
-      state.videos
-        .map((v) => (v.pro || '').trim())
-        .filter((p) => p.length > 0)
-    )
-  ).sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+  const prosList = getVideoPros();
+  const currentPro = (editing?.pro || '').trim();
+  const proOptions =
+    currentPro && !prosList.includes(currentPro)
+      ? [currentPro, ...prosList]
+      : prosList;
 
   const techniquesList = getVideoTechniques();
   const currentSub = (editing?.subcategory || '').trim();
@@ -3633,13 +3729,46 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
           <input id="vid-url" type="url" required value="${editing ? escapeHtml(editing.url) : ''}" placeholder="https://www.youtube.com/watch?v=... oder https://youtu.be/..." class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
           <div>
-            <label for="vid-pro" class="block text-xs font-semibold text-muted mb-1">Teaching Pro *</label>
-            <input id="vid-pro" list="vid-pro-suggestions" type="text" required autocomplete="off" value="${editing ? escapeHtml(editing.pro) : ''}" placeholder="Teaching Pro eingeben oder wählen" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white" />
-            <datalist id="vid-pro-suggestions">
-              ${dynamicPros.map((pro) => `<option value="${escapeHtml(pro)}"></option>`).join('')}
-            </datalist>
+            <div class="flex items-center justify-between gap-1 mb-1">
+              <label for="vid-pro" class="block text-xs font-semibold text-muted truncate">Teaching Pro *</label>
+              <button
+                type="button"
+                onclick="toggleInlineProAdd()"
+                title="Neuen Teaching Pro hinzufügen"
+                aria-label="Neuen Teaching Pro hinzufügen"
+                class="w-5 h-5 rounded-md bg-mint text-forest hover:bg-forest hover:text-white flex items-center justify-center transition-ui shrink-0"
+              >
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+            <select id="vid-pro" required class="w-full px-3 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white">
+              <option value="">– Teaching Pro wählen –</option>
+              ${proOptions
+                .map(
+                  (pro) =>
+                    `<option value="${escapeHtml(pro)}" ${currentPro === pro ? 'selected' : ''}>${escapeHtml(pro)}</option>`
+                )
+                .join('')}
+            </select>
+            <div id="inline-pro-add-row" class="hidden mt-1.5 flex items-center gap-1.5">
+              <input
+                id="inline-pro-input"
+                type="text"
+                autocomplete="off"
+                placeholder="Neuer Teaching Pro..."
+                onkeydown="if(event.key==='Enter'){event.preventDefault();confirmInlineProAdd();}"
+                class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-forest/40 focus:outline-none focus:border-forest"
+              />
+              <button
+                type="button"
+                onclick="confirmInlineProAdd()"
+                class="px-2.5 py-1.5 rounded-lg bg-forest text-white text-xs font-semibold hover:bg-forest-hover shrink-0 min-h-[34px]"
+              >
+                OK
+              </button>
+            </div>
           </div>
           <div>
             <label for="vid-cat" class="block text-xs font-semibold text-muted mb-1">Kategorie *</label>
@@ -3776,7 +3905,7 @@ function submitVideoForm(e: Event, editId: string | null): void {
   e.preventDefault();
   const title = (document.getElementById('vid-title') as HTMLInputElement).value.trim();
   const url = (document.getElementById('vid-url') as HTMLInputElement).value.trim();
-  const pro = (document.getElementById('vid-pro') as HTMLInputElement).value.trim();
+  const pro = (document.getElementById('vid-pro') as HTMLSelectElement).value.trim();
   const category = (document.getElementById('vid-cat') as HTMLSelectElement).value;
   const subcategory = (document.getElementById('vid-sub') as HTMLSelectElement).value.trim();
   const situation = (document.getElementById('vid-situation') as HTMLSelectElement).value.trim();
@@ -4276,6 +4405,8 @@ Object.assign(window, {
   submitAddTerm,
   submitRenameTerm,
   removeTerm,
+  toggleInlineProAdd,
+  confirmInlineProAdd,
   toggleInlineTechAdd,
   confirmInlineTechAdd,
   handleSnapshotFilesSelected,
