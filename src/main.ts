@@ -28,6 +28,7 @@ interface GolfVideo {
   notes: string;
   analysis: VideoAnalysisItem[];
   snapshots?: VideoSnapshot[];
+  relatedVideoIds?: string[];
 }
 
 interface TrainingSession {
@@ -328,6 +329,10 @@ let currentView: ViewId = 'overview';
 let videoFilter = 'Top Level';
 let videoSearch = '';
 let draftVideoSnapshots: VideoSnapshot[] = [];
+let draftVideoRelatedIds: string[] = [];
+let draftRelatedSearch = '';
+let draftEditingVideoId: string | null = null;
+const expandedRelatedVideoCards = new Set<string>();
 let isVideoModalOpen = false;
 let activeLightboxVideoId: string | null = null;
 let activeLightboxIndex = 0;
@@ -429,28 +434,57 @@ function normalizeState(snapshot: GolfGuruState): GolfGuruState {
     ? Array.from(new Set(snapshot.videoSituations.map((s) => String(s).trim()).filter(Boolean)))
     : [...DEFAULT_VIDEO_SITUATIONS];
 
+  const normalizedVideos: GolfVideo[] = snapshot.videos.map((v) => ({
+    ...v,
+    category: normalizeVideoCategory(v.category, v.subcategory || '', v.title || ''),
+    subcategory: v.subcategory || '',
+    situation: v.situation || '',
+    isTopLevel: v.isTopLevel !== false,
+    snapshots: Array.isArray(v.snapshots)
+      ? v.snapshots
+          .filter((s): s is VideoSnapshot => Boolean(s && isSafeImageDataUrl(s.dataUrl)))
+          .slice(0, 4)
+          .map((s) => ({
+            id: s.id || generateId('snap'),
+            dataUrl: s.dataUrl,
+            caption: typeof s.caption === 'string' ? s.caption : '',
+          }))
+      : [],
+    relatedVideoIds: Array.isArray(v.relatedVideoIds)
+      ? Array.from(new Set(v.relatedVideoIds.map((id) => String(id)).filter(Boolean)))
+      : [],
+  }));
+
+  const validVideoIds = new Set(normalizedVideos.map((v) => v.id));
+  const videoMap = new Map(normalizedVideos.map((v) => [v.id, v]));
+
+  normalizedVideos.forEach((v) => {
+    v.relatedVideoIds = (v.relatedVideoIds || [])
+      .filter((id) => id !== v.id && validVideoIds.has(id))
+      .slice(0, 4);
+  });
+
+  // Enforce two-way symmetry within the 4-link limit
+  normalizedVideos.forEach((v) => {
+    v.relatedVideoIds = (v.relatedVideoIds || []).filter((otherId) => {
+      const other = videoMap.get(otherId);
+      if (!other) return false;
+      const otherRel = other.relatedVideoIds || [];
+      if (otherRel.includes(v.id)) return true;
+      if (otherRel.length < 4) {
+        other.relatedVideoIds = [...otherRel, v.id];
+        return true;
+      }
+      return false;
+    });
+  });
+
   return {
     ...snapshot,
     videoPros,
     videoTechniques,
     videoSituations,
-    videos: snapshot.videos.map((v) => ({
-      ...v,
-      category: normalizeVideoCategory(v.category, v.subcategory || '', v.title || ''),
-      subcategory: v.subcategory || '',
-      situation: v.situation || '',
-      isTopLevel: v.isTopLevel !== false,
-      snapshots: Array.isArray(v.snapshots)
-        ? v.snapshots
-            .filter((s): s is VideoSnapshot => Boolean(s && isSafeImageDataUrl(s.dataUrl)))
-            .slice(0, 4)
-            .map((s) => ({
-              id: s.id || generateId('snap'),
-              dataUrl: s.dataUrl,
-              caption: typeof s.caption === 'string' ? s.caption : '',
-            }))
-        : [],
-    })),
+    videos: normalizedVideos,
   };
 }
 
@@ -1841,6 +1875,11 @@ function renderVideoCard(v: GolfVideo): string {
   const levelParts = [v.category, v.subcategory, v.situation]
     .map((part) => (part || '').trim())
     .filter((part) => part.length > 0);
+  const relatedVideos = (v.relatedVideoIds || [])
+    .map((id) => state.videos.find((other) => other.id === id))
+    .filter((other): other is GolfVideo => Boolean(other && other.id !== v.id))
+    .slice(0, 4);
+  const isRelatedOpen = expandedRelatedVideoCards.has(v.id);
 
   return `
     <article data-video-card="${v.id}" class="bg-white border border-gray-200 rounded-2xl overflow-hidden flex flex-col transition-shadow">
@@ -2019,6 +2058,64 @@ function renderVideoCard(v: GolfVideo): string {
                         : ''
                     )
                     .join('')}
+                </div>
+              `
+              : ''
+          }
+          ${
+            relatedVideos.length > 0
+              ? `
+                <div class="pt-2">
+                  <button
+                    type="button"
+                    id="related-toggle-${v.id}"
+                    onclick="toggleCardRelatedPanel('${v.id}')"
+                    aria-expanded="${isRelatedOpen ? 'true' : 'false'}"
+                    aria-controls="related-panel-${v.id}"
+                    class="text-[11px] font-medium text-[#1B4332] bg-[#1B4332]/10 hover:bg-[#1B4332]/15 px-2 py-1 rounded-md inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <i data-lucide="link-2" class="w-3 h-3 shrink-0"></i>
+                    <span>Verwandt (${relatedVideos.length}/4)</span>
+                    <span id="related-chevron-${v.id}" class="inline-flex items-center">
+                      <i data-lucide="${isRelatedOpen ? 'chevron-up' : 'chevron-down'}" class="w-3 h-3 shrink-0 opacity-75"></i>
+                    </span>
+                  </button>
+                  <div
+                    id="related-panel-${v.id}"
+                    class="${isRelatedOpen ? '' : 'hidden '}mt-1.5 rounded-xl bg-surface border border-gray-200 p-1.5 space-y-1"
+                  >
+                    ${relatedVideos
+                      .map((rel) => {
+                        const relYtId = extractYouTubeId(rel.url);
+                        return `
+                          <button
+                            type="button"
+                            onclick="openVideoPlayerModal('${rel.id}', 0)"
+                            title="In der App abspielen: ${escapeHtml(rel.title)}"
+                            class="w-full flex items-center gap-2 p-1.5 rounded-lg bg-white hover:bg-mint/60 border border-gray-100 hover:border-forest/30 transition-ui text-left cursor-pointer group"
+                          >
+                            <div class="relative w-12 h-8 rounded overflow-hidden bg-sage shrink-0">
+                              ${
+                                relYtId
+                                  ? `<img src="https://img.youtube.com/vi/${encodeURIComponent(relYtId)}/mqdefault.jpg" alt="" referrerpolicy="no-referrer" loading="lazy" class="w-full h-full object-cover" />`
+                                  : ''
+                              }
+                              <span class="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/30 transition-ui">
+                                <i data-lucide="play" class="w-3 h-3 text-white fill-current"></i>
+                              </span>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                              <div class="flex items-center gap-1 text-[10px] font-medium text-forest truncate">
+                                <span>${escapeHtml(rel.category)}</span>
+                                ${!isVideoTopLevel(rel) ? `<span class="text-muted font-normal">· Second Level</span>` : ''}
+                              </div>
+                              <div class="text-[11px] font-semibold text-gray-900 line-clamp-1 leading-tight">${escapeHtml(rel.title)}</div>
+                            </div>
+                          </button>
+                        `;
+                      })
+                      .join('')}
+                  </div>
                 </div>
               `
               : ''
@@ -2784,6 +2881,9 @@ function closeModal(): void {
   if (!root) return;
   isVideoModalOpen = false;
   draftVideoSnapshots = [];
+  draftVideoRelatedIds = [];
+  draftRelatedSearch = '';
+  draftEditingVideoId = null;
   document.removeEventListener('paste', handleVideoModalPaste);
   root.className = 'fixed inset-0 z-50 hidden';
   root.innerHTML = '';
@@ -3681,8 +3781,155 @@ function confirmInlineTechAdd(): void {
   showToast(existing ? `„${finalVal}“ ausgewählt.` : `„${finalVal}“ hinzugefügt.`);
 }
 
+function toggleCardRelatedPanel(videoId: string): void {
+  const panel = document.getElementById(`related-panel-${videoId}`);
+  const toggleBtn = document.getElementById(`related-toggle-${videoId}`);
+  if (!panel || !toggleBtn) return;
+
+  const willOpen = panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !willOpen);
+  if (willOpen) {
+    expandedRelatedVideoCards.add(videoId);
+  } else {
+    expandedRelatedVideoCards.delete(videoId);
+  }
+  toggleBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  const chevronWrap = document.getElementById(`related-chevron-${videoId}`);
+  if (chevronWrap) {
+    chevronWrap.innerHTML = `<i data-lucide="${willOpen ? 'chevron-up' : 'chevron-down'}" class="w-3 h-3 shrink-0 opacity-75"></i>`;
+    refreshIcons();
+  }
+}
+
+function getOtherLinkCountExcluding(video: GolfVideo, excludeVideoId: string | null): number {
+  return (video.relatedVideoIds || []).filter((id) => id !== excludeVideoId).length;
+}
+
+function renderVideoModalRelatedSection(): void {
+  const countEl = document.getElementById('vid-related-count');
+  const selectedEl = document.getElementById('vid-related-selected');
+  const candidatesEl = document.getElementById('vid-related-candidates');
+
+  if (countEl) {
+    countEl.textContent = `(${draftVideoRelatedIds.length}/4)`;
+  }
+
+  if (selectedEl) {
+    const selectedVideos = draftVideoRelatedIds
+      .map((id) => state.videos.find((v) => v.id === id))
+      .filter((v): v is GolfVideo => Boolean(v));
+
+    if (selectedVideos.length === 0) {
+      selectedEl.innerHTML = `<p class="text-[11px] text-muted">Noch keine verwandten Videos verknüpft.</p>`;
+    } else {
+      selectedEl.innerHTML = selectedVideos
+        .map(
+          (rel) => `
+            <div class="inline-flex items-center gap-1.5 max-w-full px-2 py-1 rounded-lg bg-white border border-forest/25 text-xs">
+              <span class="px-1.5 py-0.5 rounded bg-mint text-forest text-[10px] font-semibold shrink-0">${escapeHtml(rel.category)}</span>
+              <span class="font-medium text-charcoal truncate max-w-[180px] sm:max-w-[220px]" title="${escapeHtml(rel.title)}">${escapeHtml(rel.title)}</span>
+              <button
+                type="button"
+                onclick="removeDraftRelatedVideo('${rel.id}')"
+                aria-label="${escapeHtml(rel.title)} Verknüpfung entfernen"
+                title="Verknüpfung entfernen"
+                class="w-4 h-4 rounded-full text-gray-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center shrink-0 transition-ui"
+              >
+                <i data-lucide="x" class="w-3 h-3 pointer-events-none"></i>
+              </button>
+            </div>
+          `
+        )
+        .join('');
+    }
+  }
+
+  if (candidatesEl) {
+    const q = draftRelatedSearch.trim().toLowerCase();
+    const atCurrentLimit = draftVideoRelatedIds.length >= 4;
+    const candidates = state.videos.filter((v) => {
+      if (v.id === draftEditingVideoId) return false;
+      if (draftVideoRelatedIds.includes(v.id)) return false;
+      if (!q) return true;
+      const hay = `${v.title} ${v.pro} ${v.category} ${v.subcategory}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (candidates.length === 0) {
+      candidatesEl.innerHTML = `<div class="p-3 text-center text-[11px] text-muted">${
+        q ? 'Keine passenden Videos gefunden.' : 'Keine weiteren Videos zum Verknüpfen vorhanden.'
+      }</div>`;
+    } else {
+      candidatesEl.innerHTML = candidates
+        .map((cand) => {
+          const candOtherCount = getOtherLinkCountExcluding(cand, draftEditingVideoId);
+          const candFull = candOtherCount >= 4;
+          const disabled = atCurrentLimit || candFull;
+          const reasonLabel = candFull ? 'Voll (4/4)' : atCurrentLimit ? 'Limit 4/4' : '+ Verknüpfen';
+
+          return `
+            <button
+              type="button"
+              ${disabled ? 'disabled' : `onclick="addDraftRelatedVideo('${cand.id}')"`}
+              class="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left transition-ui ${
+                disabled ? 'opacity-50 cursor-not-allowed bg-surface/50' : 'hover:bg-mint/50 cursor-pointer'
+              }"
+            >
+              <div class="min-w-0 flex-1">
+                <div class="text-xs font-medium text-charcoal truncate">${escapeHtml(cand.title)}</div>
+                <div class="text-[10px] text-muted truncate">${escapeHtml(cand.category)} · ${escapeHtml(cand.pro)}${
+                  !isVideoTopLevel(cand) ? ' · Second Level' : ''
+                }</div>
+              </div>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${
+                disabled
+                  ? 'bg-gray-100 text-gray-500'
+                  : 'bg-[#1B4332]/10 text-[#1B4332]'
+              }">${reasonLabel}</span>
+            </button>
+          `;
+        })
+        .join('');
+    }
+  }
+
+  refreshIcons();
+}
+
+function handleDraftRelatedSearch(query: string): void {
+  draftRelatedSearch = query;
+  renderVideoModalRelatedSection();
+}
+
+function addDraftRelatedVideo(targetId: string): void {
+  if (targetId === draftEditingVideoId) return;
+  if (draftVideoRelatedIds.includes(targetId)) return;
+  if (draftVideoRelatedIds.length >= 4) {
+    showToast('Maximal 4 verwandte Videos möglich.', 'error');
+    return;
+  }
+  const cand = state.videos.find((v) => v.id === targetId);
+  if (!cand) return;
+  if (getOtherLinkCountExcluding(cand, draftEditingVideoId) >= 4) {
+    showToast('Dieses Video hat bereits 4 Verknüpfungen.', 'error');
+    return;
+  }
+  draftVideoRelatedIds = [...draftVideoRelatedIds, targetId];
+  renderVideoModalRelatedSection();
+}
+
+function removeDraftRelatedVideo(targetId: string): void {
+  draftVideoRelatedIds = draftVideoRelatedIds.filter((id) => id !== targetId);
+  renderVideoModalRelatedSection();
+}
+
 function openVideoModal(videoId: string | null = null, focusAnalysis = false): void {
   const editing = videoId ? state.videos.find((v) => v.id === videoId) : null;
+  draftEditingVideoId = videoId;
+  draftRelatedSearch = '';
+  draftVideoRelatedIds = (editing?.relatedVideoIds || [])
+    .filter((id) => id !== videoId && state.videos.some((x) => x.id === id))
+    .slice(0, 4);
   draftVideoSnapshots = (editing?.snapshots || [])
     .filter((s) => isSafeImageDataUrl(s.dataUrl))
     .slice(0, 4)
@@ -3873,6 +4120,34 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
           <div id="vid-snapshots-preview" class="grid grid-cols-2 gap-2.5"></div>
         </div>
 
+        <!-- Verwandte Videos (max. 4) -->
+        <div class="rounded-xl bg-surface/80 border border-gray-200 p-3 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 text-xs font-semibold text-charcoal">
+              <i data-lucide="link-2" class="w-3.5 h-3.5 text-forest"></i>
+              <span>Verwandte Videos (max. 4)</span>
+              <span id="vid-related-count" class="text-muted font-normal tabular-nums">(${draftVideoRelatedIds.length}/4)</span>
+            </div>
+          </div>
+          <div id="vid-related-selected" class="flex flex-wrap gap-1.5"></div>
+          <div class="space-y-1.5">
+            <div class="relative">
+              <i data-lucide="search" class="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              <input
+                id="vid-related-search"
+                type="search"
+                autocomplete="off"
+                value=""
+                oninput="handleDraftRelatedSearch(this.value)"
+                onkeydown="if(event.key==='Enter')event.preventDefault();"
+                placeholder="Videos nach Titel, Pro oder Kategorie suchen..."
+                class="w-full pl-8 pr-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs text-charcoal placeholder:text-muted focus:outline-none focus:border-forest"
+              />
+            </div>
+            <div id="vid-related-candidates" class="max-h-36 overflow-y-auto divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"></div>
+          </div>
+        </div>
+
         <div class="space-y-1">
           <label class="flex items-center gap-2.5 text-sm text-charcoal cursor-pointer min-h-[40px]">
             <input id="vid-top-level" type="checkbox" ${!editing || isVideoTopLevel(editing) ? 'checked' : ''} class="w-5 h-5 accent-forest rounded" />
@@ -3895,6 +4170,7 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
   isVideoModalOpen = true;
   document.addEventListener('paste', handleVideoModalPaste);
   renderVideoModalSnapshots();
+  renderVideoModalRelatedSection();
 
   if (focusAnalysis) {
     window.setTimeout(() => document.getElementById('vid-analysis')?.focus(), 60);
@@ -3934,15 +4210,40 @@ function submitVideoForm(e: Event, editId: string | null): void {
       return { time: '', text: line };
     });
 
+  const targetVideoId = editId || generateId('vid');
+  const desiredRelatedIds = draftVideoRelatedIds
+    .filter((id) => id !== targetVideoId && state.videos.some((v) => v.id === id))
+    .slice(0, 4);
+
+  // Enforce two-way link integrity: only keep targets that still have capacity (< 4 other links)
+  const validRelatedIds = desiredRelatedIds.filter((otherId) => {
+    const other = state.videos.find((v) => v.id === otherId);
+    return Boolean(other && getOtherLinkCountExcluding(other, targetVideoId) < 4);
+  });
+
   if (editId) {
     const idx = state.videos.findIndex((v) => v.id === editId);
     if (idx !== -1) {
-      state.videos[idx] = { ...state.videos[idx], title, url, pro, category, subcategory, situation, notes, analysis, snapshots, isTopLevel, pinned };
+      state.videos[idx] = {
+        ...state.videos[idx],
+        title,
+        url,
+        pro,
+        category,
+        subcategory,
+        situation,
+        notes,
+        analysis,
+        snapshots,
+        relatedVideoIds: validRelatedIds,
+        isTopLevel,
+        pinned,
+      };
     }
     showToast('Video aktualisiert.');
   } else {
     state.videos.unshift({
-      id: generateId('vid'),
+      id: targetVideoId,
       title,
       url,
       pro,
@@ -3953,11 +4254,23 @@ function submitVideoForm(e: Event, editId: string | null): void {
       notes,
       analysis,
       snapshots,
+      relatedVideoIds: validRelatedIds,
       isTopLevel,
       pinned,
     });
     showToast('Neues Video hinzugefügt.');
   }
+
+  // Apply reciprocal links on all other videos
+  state.videos.forEach((other) => {
+    if (other.id === targetVideoId) return;
+    const withoutTarget = (other.relatedVideoIds || []).filter((id) => id !== targetVideoId);
+    if (validRelatedIds.includes(other.id)) {
+      other.relatedVideoIds = [...withoutTarget, targetVideoId].slice(0, 4);
+    } else {
+      other.relatedVideoIds = withoutTarget;
+    }
+  });
 
   saveState();
   closeModal();
@@ -3980,7 +4293,13 @@ function confirmDeleteVideo(videoId: string): void {
 }
 
 function deleteVideo(videoId: string): void {
-  state.videos = state.videos.filter((v) => v.id !== videoId);
+  expandedRelatedVideoCards.delete(videoId);
+  state.videos = state.videos
+    .filter((v) => v.id !== videoId)
+    .map((v) => ({
+      ...v,
+      relatedVideoIds: (v.relatedVideoIds || []).filter((id) => id !== videoId),
+    }));
   saveState();
   closeModal();
   renderActiveView();
@@ -4413,6 +4732,10 @@ Object.assign(window, {
   moveDraftSnapshot,
   removeDraftSnapshot,
   updateDraftSnapshotCaption,
+  toggleCardRelatedPanel,
+  handleDraftRelatedSearch,
+  addDraftRelatedVideo,
+  removeDraftRelatedVideo,
   openSnapshotLightbox,
   stepSnapshotLightbox,
   closeSnapshotLightbox,
