@@ -1883,13 +1883,31 @@ function renderVideosView(): string {
             <i data-lucide="search" class="w-4 h-4 text-muted absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"></i>
             <input
               id="video-search-input"
-              type="search"
+              type="text"
+              autocomplete="off"
+              enterkeyhint="search"
               value="${escapeHtml(videoSearch)}"
               oninput="handleVideoSearch(this.value)"
+              onkeydown="if(event.key==='Escape'&&this.value){event.preventDefault();clearVideoSearch();}"
               placeholder="Alle Videos durchsuchen..."
               aria-label="Videos durchsuchen"
-              class="w-full pl-11 pr-4 py-2.5 rounded-xl bg-surface border border-gray-200 text-charcoal placeholder:text-muted focus:outline-none focus:border-forest focus:bg-white transition-ui"
+              class="w-full pl-11 pr-10 py-2.5 rounded-xl bg-surface border border-gray-200 text-charcoal placeholder:text-muted focus:outline-none focus:border-forest focus:bg-white transition-ui"
             />
+            ${
+              videoSearch.length > 0
+                ? `
+                  <button
+                    type="button"
+                    onclick="clearVideoSearch()"
+                    aria-label="Suche löschen"
+                    title="Suche löschen"
+                    class="absolute right-1.5 top-1/2 -translate-y-1/2 z-10 w-8 h-8 min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center text-gray-400 hover:text-charcoal hover:bg-gray-200/70 active:bg-gray-200 transition-colors cursor-pointer"
+                  >
+                    <i data-lucide="x" class="w-4 h-4 pointer-events-none"></i>
+                  </button>
+                `
+                : ''
+            }
           </div>
           <div class="sm:w-56 shrink-0">
             <select
@@ -2941,6 +2959,14 @@ function handleVideoSearch(value: string): void {
   if (input) {
     input.focus();
     input.setSelectionRange(selStart, selEnd);
+  }
+}
+
+function clearVideoSearch(): void {
+  videoSearch = '';
+  renderActiveView();
+  if (!window.matchMedia('(pointer: coarse)').matches) {
+    (document.getElementById('video-search-input') as HTMLInputElement | null)?.focus();
   }
 }
 
@@ -4181,6 +4207,23 @@ function renderVideoModalRelatedSection(): void {
 
 function handleDraftRelatedSearch(query: string): void {
   draftRelatedSearch = query;
+  const clearBtn = document.getElementById('vid-related-search-clear');
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', query.length === 0);
+  }
+  renderVideoModalRelatedSection();
+}
+
+function clearDraftRelatedSearch(): void {
+  draftRelatedSearch = '';
+  const input = document.getElementById('vid-related-search') as HTMLInputElement | null;
+  if (input) {
+    input.value = '';
+    if (!window.matchMedia('(pointer: coarse)').matches) {
+      input.focus();
+    }
+  }
+  document.getElementById('vid-related-search-clear')?.classList.add('hidden');
   renderVideoModalRelatedSection();
 }
 
@@ -4399,14 +4442,25 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
               <i data-lucide="search" class="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
               <input
                 id="vid-related-search"
-                type="search"
+                type="text"
                 autocomplete="off"
+                enterkeyhint="search"
                 value=""
                 oninput="handleDraftRelatedSearch(this.value)"
-                onkeydown="if(event.key==='Enter')event.preventDefault();"
+                onkeydown="if(event.key==='Enter'){event.preventDefault();}else if(event.key==='Escape'&&this.value){event.preventDefault();clearDraftRelatedSearch();}"
                 placeholder="Videos nach Titel, Pro oder Kategorie suchen..."
-                class="w-full pl-8 pr-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs text-charcoal placeholder:text-muted focus:outline-none focus:border-forest"
+                class="w-full pl-8 pr-10 py-1.5 rounded-lg bg-white border border-gray-200 text-xs text-charcoal placeholder:text-muted focus:outline-none focus:border-forest"
               />
+              <button
+                id="vid-related-search-clear"
+                type="button"
+                onclick="clearDraftRelatedSearch()"
+                aria-label="Suche löschen"
+                title="Suche löschen"
+                class="hidden absolute right-1 top-1/2 -translate-y-1/2 z-10 w-8 h-8 min-w-[32px] min-h-[32px] rounded-md flex items-center justify-center text-gray-400 hover:text-charcoal hover:bg-gray-200/70 active:bg-gray-200 transition-colors cursor-pointer"
+              >
+                <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
+              </button>
             </div>
             <div id="vid-related-candidates" class="max-h-36 overflow-y-auto divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"></div>
           </div>
@@ -4991,6 +5045,7 @@ Object.assign(window, {
   setVideoTagFilter,
   toggleVideoTagFilter,
   handleVideoSearch,
+  clearVideoSearch,
   toggleVideoPin,
   toggleVideoTopLevel,
   openTermsModal,
@@ -5008,6 +5063,7 @@ Object.assign(window, {
   updateDraftSnapshotCaption,
   toggleCardRelatedPanel,
   handleDraftRelatedSearch,
+  clearDraftRelatedSearch,
   addDraftRelatedVideo,
   removeDraftRelatedVideo,
   openSnapshotLightbox,
