@@ -110,6 +110,8 @@ const VIDEO_CATEGORIES = [
 ];
 
 const CURRENT_TAG_LISTS_VERSION = 2;
+const MAX_VIDEO_TECHNIQUES = 3;
+const MAX_VIDEO_SITUATIONS = 4;
 
 const DEFAULT_VIDEO_TECHNIQUES = [
   'Alignment',
@@ -447,7 +449,10 @@ function isSafeImageDataUrl(url: unknown): url is string {
 
 function getVideoSubcategories(v: GolfVideo): string[] {
   if (Array.isArray(v.subcategories)) {
-    return Array.from(new Set(v.subcategories.map((s) => String(s || '').trim()).filter(Boolean))).slice(0, 2);
+    return Array.from(new Set(v.subcategories.map((s) => String(s || '').trim()).filter(Boolean))).slice(
+      0,
+      MAX_VIDEO_TECHNIQUES
+    );
   }
   const single = (v.subcategory || '').trim();
   return single ? [single] : [];
@@ -455,7 +460,10 @@ function getVideoSubcategories(v: GolfVideo): string[] {
 
 function getVideoSituationsForVideo(v: GolfVideo): string[] {
   if (Array.isArray(v.situations)) {
-    return Array.from(new Set(v.situations.map((s) => String(s || '').trim()).filter(Boolean))).slice(0, 3);
+    return Array.from(new Set(v.situations.map((s) => String(s || '').trim()).filter(Boolean))).slice(
+      0,
+      MAX_VIDEO_SITUATIONS
+    );
   }
   const single = (v.situation || '').trim();
   return single ? [single] : [];
@@ -494,8 +502,8 @@ function normalizeState(snapshot: GolfGuruState): GolfGuruState {
     : [...DEFAULT_VIDEO_SITUATIONS];
 
   const normalizedVideos: GolfVideo[] = snapshot.videos.map((v) => {
-    const subcategories = normalizeTagArray(v.subcategories, v.subcategory, 2);
-    const situations = normalizeTagArray(v.situations, v.situation, 3);
+    const subcategories = normalizeTagArray(v.subcategories, v.subcategory, MAX_VIDEO_TECHNIQUES);
+    const situations = normalizeTagArray(v.situations, v.situation, MAX_VIDEO_SITUATIONS);
     return {
       ...v,
       category: normalizeVideoCategory(v.category, subcategories[0] || v.subcategory || '', v.title || ''),
@@ -3661,7 +3669,21 @@ function getTermListForTab(activeTab: TermsModalTab): string[] {
   return getVideoSituations();
 }
 
-function openTermsModal(activeTab: TermsModalTab = 'pros', editingIndex: number | null = null): void {
+function countTermUsage(activeTab: TermsModalTab, term: string): number {
+  if (activeTab === 'pros') {
+    return state.videos.filter((v) => (v.pro || '').trim() === term).length;
+  }
+  if (activeTab === 'techniques') {
+    return state.videos.filter((v) => getVideoSubcategories(v).includes(term)).length;
+  }
+  return state.videos.filter((v) => getVideoSituationsForVideo(v).includes(term)).length;
+}
+
+function openTermsModal(
+  activeTab: TermsModalTab = 'pros',
+  editingIndex: number | null = null,
+  confirmingDeleteIndex: number | null = null
+): void {
   const isPros = activeTab === 'pros';
   const isTech = activeTab === 'techniques';
   const isSit = activeTab === 'situations';
@@ -3703,6 +3725,19 @@ function openTermsModal(activeTab: TermsModalTab = 'pros', editingIndex: number 
     : isSit
     ? 'text-sky-900 bg-sky-50 border border-sky-200 hover:bg-sky-100'
     : 'text-[#1B4332] bg-[#1B4332]/10 border border-[#1B4332]/20 hover:bg-[#1B4332]/15';
+
+  const pillSurfaceClass = isTech
+    ? 'bg-amber-50 text-amber-800 border-amber-200'
+    : 'bg-sky-50 text-sky-900 border-sky-200';
+  const pillActionHoverClass = isTech
+    ? 'text-amber-700/80 hover:text-amber-950 hover:bg-amber-200/70'
+    : 'text-sky-800/80 hover:text-sky-950 hover:bg-sky-200/70';
+
+  const confirmTarget =
+    confirmingDeleteIndex !== null && confirmingDeleteIndex >= 0 && confirmingDeleteIndex < items.length
+      ? items[confirmingDeleteIndex]
+      : null;
+  const confirmUsageCount = confirmTarget ? countTermUsage(activeTab, confirmTarget) : 0;
 
   showModal(
     'Tags verwalten',
@@ -3755,53 +3790,175 @@ function openTermsModal(activeTab: TermsModalTab = 'pros', editingIndex: number 
           </button>
         </form>
 
-        <div class="max-h-72 overflow-y-auto divide-y divide-gray-100 border ${listBorderClass} rounded-xl bg-white">
-          ${
-            items.length === 0
-              ? `<div class="p-6 text-center text-xs text-muted">Noch keine Tags vorhanden.</div>`
-              : items
-                  .map((term, idx) => {
-                    if (editingIndex === idx) {
-                      return `
-                        <form onsubmit="submitRenameTerm(event, '${activeTab}', ${idx})" class="p-2.5 flex items-center gap-2 ${renameRowBgClass}">
-                          <input
-                            id="rename-term-input"
-                            type="text"
-                            required
-                            autocomplete="off"
-                            value="${escapeHtml(term)}"
-                            class="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-white border ${renameInputBorderClass} text-charcoal focus:outline-none"
-                          />
-                          <button type="submit" class="px-3 py-1.5 rounded-lg ${accentBtnClass} text-xs font-semibold min-h-[36px] shrink-0">Speichern</button>
-                          <button type="button" onclick="openTermsModal('${activeTab}')" class="px-2.5 py-1.5 rounded-lg bg-surface text-xs font-medium text-charcoal hover:bg-gray-200 min-h-[36px] shrink-0">Abbrechen</button>
-                        </form>
-                      `;
-                    }
-                    return `
-                      <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm">
-                        <span class="font-medium ${isTech ? 'text-amber-950' : isSit ? 'text-sky-950' : 'text-charcoal'} truncate">${escapeHtml(term)}</span>
-                        <div class="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onclick="openTermsModal('${activeTab}', ${idx})"
-                            class="px-2.5 py-1 rounded-lg text-xs font-medium ${editBtnClass} transition-ui min-h-[32px]"
-                          >
-                            Bearbeiten
-                          </button>
-                          <button
-                            type="button"
-                            onclick="removeTerm('${activeTab}', ${idx})"
-                            class="px-2.5 py-1 rounded-lg text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 transition-ui min-h-[32px]"
-                          >
-                            Entfernen
-                          </button>
-                        </div>
-                      </div>
-                    `;
-                  })
-                  .join('')
-          }
-        </div>
+        ${
+          confirmTarget !== null && confirmingDeleteIndex !== null
+            ? `
+              <div class="rounded-xl bg-red-50 border border-red-200 p-3.5 space-y-2.5" role="alertdialog" aria-label="Begriff wirklich löschen?">
+                <div class="text-xs sm:text-sm font-semibold text-red-900">
+                  Begriff „${escapeHtml(confirmTarget)}“ wirklich löschen?
+                </div>
+                <p class="text-xs text-red-800">
+                  ${
+                    isPros
+                      ? confirmUsageCount === 0
+                        ? 'Wird aktuell in keinem Video verwendet.'
+                        : `Hinweis: Aktuell in ${confirmUsageCount} ${confirmUsageCount === 1 ? 'Video' : 'Videos'} hinterlegt (bestehende Videos bleiben erhalten).`
+                      : confirmUsageCount === 0
+                      ? 'Dieser Begriff wird aktuell in keinem Video verwendet.'
+                      : `Wird aktuell in ${confirmUsageCount} ${confirmUsageCount === 1 ? 'Video' : 'Videos'} genutzt und dort ebenfalls entfernt.`
+                  }
+                </p>
+                <div class="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onclick="openTermsModal('${activeTab}')"
+                    class="px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs font-medium text-charcoal hover:bg-gray-100 min-h-[34px]"
+                  >
+                    Abbrechen
+                  </button>
+                  <button
+                    type="button"
+                    onclick="removeTerm('${activeTab}', ${confirmingDeleteIndex})"
+                    class="px-3.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 min-h-[34px]"
+                  >
+                    Ja, löschen
+                  </button>
+                </div>
+              </div>
+            `
+            : ''
+        }
+
+        ${
+          isPros
+            ? `
+              <div class="max-h-72 overflow-y-auto divide-y divide-gray-100 border ${listBorderClass} rounded-xl bg-white">
+                ${
+                  items.length === 0
+                    ? `<div class="p-6 text-center text-xs text-muted">Noch keine Teaching Pros vorhanden.</div>`
+                    : items
+                        .map((term, idx) => {
+                          if (editingIndex === idx) {
+                            return `
+                              <form onsubmit="submitRenameTerm(event, '${activeTab}', ${idx})" class="p-2.5 flex items-center gap-2 ${renameRowBgClass}">
+                                <input
+                                  id="rename-term-input"
+                                  type="text"
+                                  required
+                                  autocomplete="off"
+                                  value="${escapeHtml(term)}"
+                                  class="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-white border ${renameInputBorderClass} text-charcoal focus:outline-none"
+                                />
+                                <button type="submit" class="px-3 py-1.5 rounded-lg ${accentBtnClass} text-xs font-semibold min-h-[36px] shrink-0">Speichern</button>
+                                <button type="button" onclick="openTermsModal('${activeTab}')" class="px-2.5 py-1.5 rounded-lg bg-surface text-xs font-medium text-charcoal hover:bg-gray-200 min-h-[36px] shrink-0">Abbrechen</button>
+                              </form>
+                            `;
+                          }
+                          return `
+                            <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm">
+                              <span class="font-medium text-charcoal truncate">${escapeHtml(term)}</span>
+                              <div class="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onclick="openTermsModal('${activeTab}', ${idx}, null)"
+                                  class="px-2.5 py-1 rounded-lg text-xs font-medium ${editBtnClass} transition-ui min-h-[32px]"
+                                >
+                                  Bearbeiten
+                                </button>
+                                <button
+                                  type="button"
+                                  onclick="openTermsModal('${activeTab}', null, ${idx})"
+                                  class="px-2.5 py-1 rounded-lg text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 transition-ui min-h-[32px]"
+                                >
+                                  Entfernen
+                                </button>
+                              </div>
+                            </div>
+                          `;
+                        })
+                        .join('')
+                }
+              </div>
+            `
+            : `
+              <div class="max-h-72 overflow-y-auto p-3 border ${listBorderClass} rounded-xl bg-white">
+                ${
+                  items.length === 0
+                    ? `<div class="p-4 text-center text-xs text-muted">Noch keine Tags vorhanden.</div>`
+                    : `<div class="flex flex-wrap gap-2">
+                        ${items
+                          .map((term, idx) => {
+                            if (editingIndex === idx) {
+                              return `
+                                <form onsubmit="submitRenameTerm(event, '${activeTab}', ${idx})" class="w-full flex items-center gap-1.5 p-1.5 rounded-xl border ${renameInputBorderClass} ${renameRowBgClass}">
+                                  <input
+                                    id="rename-term-input"
+                                    type="text"
+                                    required
+                                    autocomplete="off"
+                                    value="${escapeHtml(term)}"
+                                    class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-white border border-gray-200 text-xs sm:text-sm text-charcoal focus:outline-none ${inputFocusBorderClass}"
+                                  />
+                                  <button
+                                    type="submit"
+                                    title="Speichern"
+                                    aria-label="Speichern"
+                                    class="px-2.5 py-1 rounded-lg ${accentBtnClass} text-xs font-semibold min-h-[32px] shrink-0 inline-flex items-center gap-1"
+                                  >
+                                    <i data-lucide="check" class="w-3.5 h-3.5 pointer-events-none"></i>
+                                    <span>Speichern</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onclick="openTermsModal('${activeTab}')"
+                                    title="Abbrechen"
+                                    aria-label="Abbrechen"
+                                    class="w-8 h-8 rounded-lg bg-white border border-gray-200 text-charcoal hover:bg-gray-100 flex items-center justify-center shrink-0"
+                                  >
+                                    <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
+                                  </button>
+                                </form>
+                              `;
+                            }
+                            const isConfirmingThis = confirmingDeleteIndex === idx;
+                            const usage = countTermUsage(activeTab, term);
+                            return `
+                              <div class="inline-flex items-center gap-1 max-w-full pl-2.5 pr-1 py-1 rounded-full border text-xs font-medium ${pillSurfaceClass} ${
+                                isConfirmingThis ? 'ring-2 ring-red-500 border-red-400' : ''
+                              }">
+                                <span class="truncate">${escapeHtml(term)}</span>
+                                ${
+                                  usage > 0
+                                    ? `<span class="text-[10px] opacity-65 tabular-nums">(${usage})</span>`
+                                    : ''
+                                }
+                                <button
+                                  type="button"
+                                  onclick="openTermsModal('${activeTab}', ${idx}, null)"
+                                  title="Begriff „${escapeHtml(term)}“ bearbeiten"
+                                  aria-label="Begriff „${escapeHtml(term)}“ bearbeiten"
+                                  class="w-6 h-6 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${pillActionHoverClass}"
+                                >
+                                  <i data-lucide="pencil" class="w-3 h-3 pointer-events-none"></i>
+                                </button>
+                                <button
+                                  type="button"
+                                  onclick="openTermsModal('${activeTab}', null, ${idx})"
+                                  title="Begriff „${escapeHtml(term)}“ löschen"
+                                  aria-label="Begriff „${escapeHtml(term)}“ löschen"
+                                  class="w-6 h-6 rounded-full flex items-center justify-center text-red-600/80 hover:text-red-700 hover:bg-red-100 transition-colors cursor-pointer shrink-0"
+                                >
+                                  <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
+                                </button>
+                              </div>
+                            `;
+                          })
+                          .join('')}
+                      </div>`
+                }
+              </div>
+            `
+        }
 
         <div class="pt-1 flex justify-end">
           <button
@@ -3847,6 +4004,7 @@ function submitAddTerm(e: Event, activeTab: TermsModalTab): void {
   }
 
   saveState();
+  renderActiveView();
   openTermsModal(activeTab);
   showToast(`„${val}“ hinzugefügt.`);
 }
@@ -3882,21 +4040,33 @@ function submitRenameTerm(e: Event, activeTab: TermsModalTab, idx: number): void
     state.videos.forEach((v) => {
       const currentSubs = getVideoSubcategories(v);
       if (currentSubs.includes(oldVal)) {
-        const nextSubs = Array.from(new Set(currentSubs.map((t) => (t === oldVal ? nextVal : t)))).slice(0, 2);
+        const nextSubs = Array.from(new Set(currentSubs.map((t) => (t === oldVal ? nextVal : t)))).slice(
+          0,
+          MAX_VIDEO_TECHNIQUES
+        );
         v.subcategories = nextSubs;
         v.subcategory = nextSubs[0] || '';
       }
     });
+    if (videoTagFilter === oldVal) {
+      videoTagFilter = nextVal;
+    }
   } else {
     state.videoSituations = updated;
     state.videos.forEach((v) => {
       const currentSits = getVideoSituationsForVideo(v);
       if (currentSits.includes(oldVal)) {
-        const nextSits = Array.from(new Set(currentSits.map((s) => (s === oldVal ? nextVal : s)))).slice(0, 3);
+        const nextSits = Array.from(new Set(currentSits.map((s) => (s === oldVal ? nextVal : s)))).slice(
+          0,
+          MAX_VIDEO_SITUATIONS
+        );
         v.situations = nextSits;
         v.situation = nextSits[0] || '';
       }
     });
+    if (videoTagFilter === oldVal) {
+      videoTagFilter = nextVal;
+    }
   }
 
   saveState();
@@ -3915,13 +4085,36 @@ function removeTerm(activeTab: TermsModalTab, idx: number): void {
     state.videoPros = updated;
   } else if (activeTab === 'techniques') {
     state.videoTechniques = updated;
+    state.videos.forEach((v) => {
+      const currentSubs = getVideoSubcategories(v);
+      if (currentSubs.includes(target)) {
+        const nextSubs = currentSubs.filter((t) => t !== target);
+        v.subcategories = nextSubs;
+        v.subcategory = nextSubs[0] || '';
+      }
+    });
+    if (videoTagFilter === target) {
+      videoTagFilter = '';
+    }
   } else {
     state.videoSituations = updated;
+    state.videos.forEach((v) => {
+      const currentSits = getVideoSituationsForVideo(v);
+      if (currentSits.includes(target)) {
+        const nextSits = currentSits.filter((s) => s !== target);
+        v.situations = nextSits;
+        v.situation = nextSits[0] || '';
+      }
+    });
+    if (videoTagFilter === target) {
+      videoTagFilter = '';
+    }
   }
 
   saveState();
+  renderActiveView();
   openTermsModal(activeTab);
-  showToast(`„${target}“ entfernt.`);
+  showToast(`„${target}“ gelöscht.`);
 }
 
 function toggleInlineProAdd(): void {
@@ -3993,7 +4186,7 @@ function confirmInlineTechAdd(): void {
     saveState();
   }
 
-  if (!draftVideoSubcategories.includes(finalVal) && draftVideoSubcategories.length < 2) {
+  if (!draftVideoSubcategories.includes(finalVal) && draftVideoSubcategories.length < MAX_VIDEO_TECHNIQUES) {
     draftVideoSubcategories = [...draftVideoSubcategories, finalVal];
   }
   renderVideoModalTagPills();
@@ -4009,14 +4202,14 @@ function renderVideoModalTagPills(): void {
   const sitCountEl = document.getElementById('vid-sit-count');
   const sitPillsEl = document.getElementById('vid-sit-pills');
 
-  if (techCountEl) techCountEl.textContent = `(${draftVideoSubcategories.length}/2)`;
-  if (sitCountEl) sitCountEl.textContent = `(${draftVideoSituations.length}/3)`;
+  if (techCountEl) techCountEl.textContent = `(${draftVideoSubcategories.length}/${MAX_VIDEO_TECHNIQUES})`;
+  if (sitCountEl) sitCountEl.textContent = `(${draftVideoSituations.length}/${MAX_VIDEO_SITUATIONS})`;
 
   if (techPillsEl) {
     const allTech = Array.from(new Set([...getVideoTechniques(), ...draftVideoSubcategories])).sort((a, b) =>
       a.localeCompare(b, 'de', { sensitivity: 'base' })
     );
-    const atTechLimit = draftVideoSubcategories.length >= 2;
+    const atTechLimit = draftVideoSubcategories.length >= MAX_VIDEO_TECHNIQUES;
     techPillsEl.innerHTML = allTech
       .map((tag) => {
         const active = draftVideoSubcategories.includes(tag);
@@ -4045,7 +4238,7 @@ function renderVideoModalTagPills(): void {
     const allSit = Array.from(new Set([...getVideoSituations(), ...draftVideoSituations])).sort((a, b) =>
       a.localeCompare(b, 'de', { sensitivity: 'base' })
     );
-    const atSitLimit = draftVideoSituations.length >= 3;
+    const atSitLimit = draftVideoSituations.length >= MAX_VIDEO_SITUATIONS;
     sitPillsEl.innerHTML = allSit
       .map((tag) => {
         const active = draftVideoSituations.includes(tag);
@@ -4077,13 +4270,13 @@ function toggleDraftVideoTag(group: 'techniques' | 'situations', tagValue: strin
   if (group === 'techniques') {
     if (draftVideoSubcategories.includes(val)) {
       draftVideoSubcategories = draftVideoSubcategories.filter((t) => t !== val);
-    } else if (draftVideoSubcategories.length < 2) {
+    } else if (draftVideoSubcategories.length < MAX_VIDEO_TECHNIQUES) {
       draftVideoSubcategories = [...draftVideoSubcategories, val];
     }
   } else {
     if (draftVideoSituations.includes(val)) {
       draftVideoSituations = draftVideoSituations.filter((s) => s !== val);
-    } else if (draftVideoSituations.length < 3) {
+    } else if (draftVideoSituations.length < MAX_VIDEO_SITUATIONS) {
       draftVideoSituations = [...draftVideoSituations, val];
     }
   }
@@ -4346,7 +4539,7 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-xs font-semibold text-amber-800">
                 <span>Technik / Schlagart</span>
-                <span id="vid-tech-count" class="text-amber-700/80 font-normal tabular-nums">(${draftVideoSubcategories.length}/2)</span>
+                <span id="vid-tech-count" class="text-amber-700/80 font-normal tabular-nums">(${draftVideoSubcategories.length}/${MAX_VIDEO_TECHNIQUES})</span>
               </div>
               <button
                 type="button"
@@ -4382,7 +4575,7 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-xs font-semibold text-sky-900">
                 <span>Situation / Balllage</span>
-                <span id="vid-sit-count" class="text-sky-800/80 font-normal tabular-nums">(${draftVideoSituations.length}/3)</span>
+                <span id="vid-sit-count" class="text-sky-800/80 font-normal tabular-nums">(${draftVideoSituations.length}/${MAX_VIDEO_SITUATIONS})</span>
               </div>
             </div>
             <div id="vid-sit-pills" class="flex flex-wrap gap-1.5"></div>
@@ -4502,8 +4695,8 @@ function submitVideoForm(e: Event, editId: string | null): void {
   const url = (document.getElementById('vid-url') as HTMLInputElement).value.trim();
   const pro = (document.getElementById('vid-pro') as HTMLSelectElement).value.trim();
   const category = (document.getElementById('vid-cat') as HTMLSelectElement).value;
-  const subcategories = draftVideoSubcategories.slice(0, 2);
-  const situations = draftVideoSituations.slice(0, 3);
+  const subcategories = draftVideoSubcategories.slice(0, MAX_VIDEO_TECHNIQUES);
+  const situations = draftVideoSituations.slice(0, MAX_VIDEO_SITUATIONS);
   const subcategory = subcategories[0] || '';
   const situation = situations[0] || '';
   const notes = (document.getElementById('vid-notes') as HTMLTextAreaElement).value.trim();
