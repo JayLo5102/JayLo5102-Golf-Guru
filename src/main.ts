@@ -4821,8 +4821,31 @@ function confirmInlineConditionAdd(): void {
   showToast(existing ? `„${finalVal}“ hinzugefügt.` : `„${finalVal}“ erstellt.`);
 }
 
+function getModalTagUsageCount(group: 'shotTypes' | 'techniques' | 'conditions', tag: string): number {
+  let count = 0;
+  for (const v of state.videos) {
+    if (draftEditingVideoId && v.id === draftEditingVideoId) continue;
+    const tags =
+      group === 'shotTypes'
+        ? getVideoShotTypesForVideo(v)
+        : group === 'techniques'
+        ? getVideoTechniquesForVideo(v)
+        : getVideoConditionsForVideo(v);
+    if (tags.includes(tag)) count += 1;
+  }
+  const draftTags =
+    group === 'shotTypes'
+      ? draftVideoShotTypes
+      : group === 'techniques'
+      ? draftVideoTechniques
+      : draftVideoConditions;
+  if (draftTags.includes(tag)) count += 1;
+  return count;
+}
+
 function renderConditionPillButton(tag: string): string {
   const active = draftVideoConditions.includes(tag);
+  const count = getModalTagUsageCount('conditions', tag);
   return `
     <button
       type="button"
@@ -4834,7 +4857,7 @@ function renderConditionPillButton(tag: string): string {
           ? 'bg-slate-700 text-white border-slate-700 shadow-sm'
           : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200/70'
       }"
-    >${escapeHtml(tag)}</button>
+    >${escapeHtml(tag)} <span class="tabular-nums ${active ? 'text-white/85' : 'opacity-75'}">(${count})</span></button>
   `;
 }
 
@@ -4848,7 +4871,7 @@ function renderVideoModalTagPills(): void {
 
   if (shotCountEl) shotCountEl.textContent = `(${draftVideoShotTypes.length}/${MAX_VIDEO_SHOT_TYPES})`;
   if (techCountEl) techCountEl.textContent = `(${draftVideoTechniques.length}/${MAX_VIDEO_TECHNIQUES})`;
-  if (condCountEl) condCountEl.textContent = `(${draftVideoConditions.length} gewählt)`;
+  if (condCountEl) condCountEl.textContent = `(${draftVideoConditions.length} ausgewählt)`;
 
   if (shotPillsEl) {
     const allShot = Array.from(new Set([...getVideoShotTypes(), ...draftVideoShotTypes])).sort((a, b) =>
@@ -4859,6 +4882,7 @@ function renderVideoModalTagPills(): void {
       .map((tag) => {
         const active = draftVideoShotTypes.includes(tag);
         const disabled = !active && atShotLimit;
+        const count = getModalTagUsageCount('shotTypes', tag);
         return `
           <button
             type="button"
@@ -4873,7 +4897,7 @@ function renderVideoModalTagPills(): void {
                 ? 'bg-amber-50/60 text-amber-800 border-amber-200 opacity-40 cursor-not-allowed'
                 : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 cursor-pointer'
             }"
-          >${escapeHtml(tag)}</button>
+          >${escapeHtml(tag)} <span class="tabular-nums ${active ? 'text-white/85' : 'opacity-75'}">(${count})</span></button>
         `;
       })
       .join('');
@@ -4888,6 +4912,7 @@ function renderVideoModalTagPills(): void {
       .map((tag) => {
         const active = draftVideoTechniques.includes(tag);
         const disabled = !active && atTechLimit;
+        const count = getModalTagUsageCount('techniques', tag);
         return `
           <button
             type="button"
@@ -4902,7 +4927,7 @@ function renderVideoModalTagPills(): void {
                 ? 'bg-sky-50/60 text-sky-900 border-sky-200 opacity-40 cursor-not-allowed'
                 : 'bg-sky-50 text-sky-900 border-sky-200 hover:bg-sky-100 cursor-pointer'
             }"
-          >${escapeHtml(tag)}</button>
+          >${escapeHtml(tag)} <span class="tabular-nums ${active ? 'text-white/85' : 'opacity-75'}">(${count})</span></button>
         `;
       })
       .join('');
@@ -5230,7 +5255,7 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-xs font-semibold text-amber-800">
                 <span>Ebene 2: Schlagart</span>
-                <span id="vid-shottype-count" class="text-amber-700/80 font-normal tabular-nums">(${draftVideoShotTypes.length}/${MAX_VIDEO_SHOT_TYPES})</span>
+                <span id="vid-shottype-count" class="text-amber-700 font-semibold tabular-nums">(${draftVideoShotTypes.length}/${MAX_VIDEO_SHOT_TYPES})</span>
               </div>
               <button
                 type="button"
@@ -5267,7 +5292,7 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-xs font-semibold text-sky-900">
                 <span>Ebene 3: Technik &amp; Setup</span>
-                <span id="vid-tech-count" class="text-sky-800/80 font-normal tabular-nums">(${draftVideoTechniques.length}/${MAX_VIDEO_TECHNIQUES})</span>
+                <span id="vid-tech-count" class="text-sky-800 font-semibold tabular-nums">(${draftVideoTechniques.length}/${MAX_VIDEO_TECHNIQUES})</span>
               </div>
               <button
                 type="button"
@@ -5304,8 +5329,8 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-xs font-semibold text-slate-800 flex-wrap">
                 <span>Bedingungen / Kontext</span>
-                <span class="text-[11px] font-normal text-slate-500">(optional)</span>
-                <span id="vid-condition-count" class="text-slate-600 font-normal tabular-nums">(${draftVideoConditions.length} gewählt)</span>
+                <span id="vid-condition-count" class="text-slate-700 font-semibold tabular-nums">(${draftVideoConditions.length} ausgewählt)</span>
+                <span class="text-[11px] font-normal text-slate-500">· optional</span>
               </div>
               <button
                 type="button"
