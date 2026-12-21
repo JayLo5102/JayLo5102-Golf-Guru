@@ -62,7 +62,7 @@ interface GolfRound {
   hcp: number;
 }
 
-type ConditionGroup = 'Hanglage' | 'Untergrund' | 'Wetter' | 'Hindernisse';
+type ConditionGroup = 'Gelände und Neigung' | 'Untergrund' | 'Wetter' | 'Hindernisse';
 
 interface VideoConditionItem {
   name: string;
@@ -153,11 +153,11 @@ const DEFAULT_VIDEO_TECHNIQUES = [
   'Transition & Downswing',
 ];
 
-const CONDITION_GROUPS: ConditionGroup[] = ['Hanglage', 'Untergrund', 'Wetter', 'Hindernisse'];
+const CONDITION_GROUPS: ConditionGroup[] = ['Gelände und Neigung', 'Untergrund', 'Wetter', 'Hindernisse'];
 
 const DEFAULT_VIDEO_CONDITION_GROUPS: Array<{ label: ConditionGroup; items: string[] }> = [
   {
-    label: 'Hanglage',
+    label: 'Gelände und Neigung',
     items: ['Ball Above Feet', 'Ball Below Feet', 'Downhill', 'Uphill'],
   },
   {
@@ -497,7 +497,7 @@ function getVideoTechniques(): string[] {
   return [...list].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
 }
 
-let lastSelectedConditionGroup: ConditionGroup = 'Hanglage';
+let lastSelectedConditionGroup: ConditionGroup = 'Gelände und Neigung';
 
 function isConditionGroup(val: unknown): val is ConditionGroup {
   return typeof val === 'string' && CONDITION_GROUPS.includes(val as ConditionGroup);
@@ -510,8 +510,12 @@ function inferConditionGroup(name: string): ConditionGroup {
       return grp.label;
     }
   }
-  if (/\b(downhill|uphill|downslope|upslope|sidehill|above feet|below feet|hanglage)\b|hang/i.test(lower)) {
-    return 'Hanglage';
+  if (
+    /\b(downhill|uphill|downslope|upslope|sidehill|above feet|below feet|hanglage|neigung|gelände)\b|hang|schräglage/i.test(
+      lower
+    )
+  ) {
+    return 'Gelände und Neigung';
   }
   if (/wind|regen|kälte|hitze|nebel|schnee|wetter|frost|sturm/i.test(lower)) {
     return 'Wetter';
@@ -537,7 +541,15 @@ function normalizeVideoConditionItems(raw: unknown): VideoConditionItem[] {
     } else if (entry && typeof entry === 'object') {
       const obj = entry as { name?: unknown; group?: unknown };
       name = String(obj.name || '').trim();
-      group = isConditionGroup(obj.group) ? obj.group : name ? inferConditionGroup(name) : null;
+      const rawGroup = typeof obj.group === 'string' ? obj.group.trim() : '';
+      group =
+        rawGroup === 'Hanglage'
+          ? 'Gelände und Neigung'
+          : isConditionGroup(rawGroup)
+          ? rawGroup
+          : name
+          ? inferConditionGroup(name)
+          : null;
     }
     if (!name || !group) continue;
     const key = name.toLowerCase();
@@ -5502,17 +5514,17 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
         </div>
 
         <div>
-          <label for="vid-notes" class="block text-xs font-semibold text-muted mb-1">Meine Notizen</label>
-          <textarea id="vid-notes" rows="3" placeholder="Wichtigste Schwunggedanken oder Drills..." class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white">${editing ? escapeHtml(editing.notes || '') : ''}</textarea>
+          <label for="vid-notes" class="block text-xs font-semibold text-amber-900/90 mb-1">Meine Notizen</label>
+          <textarea id="vid-notes" rows="3" placeholder="Wichtigste Schwunggedanken oder Drills..." class="w-full px-3.5 py-2.5 rounded-xl bg-amber-50/60 border border-amber-200/80 text-charcoal placeholder:text-muted/80 focus:outline-none focus:border-amber-500 focus:bg-white transition-ui">${editing ? escapeHtml(editing.notes || '') : ''}</textarea>
         </div>
 
         <div>
-          <label for="vid-analysis" class="block text-xs font-semibold text-muted mb-1">Analyse Video (Zeitstempel wie 0:40 oder [00:54] werden klickbar)</label>
-          <textarea id="vid-analysis" rows="3" placeholder="0:40 Ausgangsposition und Gewichtsverteilung&#10;[1:25] Drill mit Alignment-Stick" class="w-full px-3.5 py-2.5 rounded-xl bg-surface border border-gray-200 focus:outline-none focus:border-forest focus:bg-white">${escapeHtml(analysisText)}</textarea>
+          <label for="vid-analysis" class="block text-xs font-semibold text-amber-900/90 mb-1">Analyse Video (Zeitstempel wie 0:40 oder [00:54] werden klickbar)</label>
+          <textarea id="vid-analysis" rows="3" placeholder="0:40 Ausgangsposition und Gewichtsverteilung&#10;[1:25] Drill mit Alignment-Stick" class="w-full px-3.5 py-2.5 rounded-xl bg-amber-50/60 border border-amber-200/80 text-charcoal placeholder:text-muted/80 focus:outline-none focus:border-amber-500 focus:bg-white transition-ui">${escapeHtml(analysisText)}</textarea>
         </div>
 
         <!-- Snapshots / Standbilder (max. 4) -->
-        <div class="rounded-xl bg-surface/80 border border-gray-200 p-3 space-y-2">
+        <div class="rounded-xl bg-slate-100/80 border border-slate-200/90 p-3 space-y-2">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1.5 text-xs font-semibold text-charcoal">
               <i data-lucide="camera" class="w-3.5 h-3.5 text-forest"></i>
@@ -5540,7 +5552,7 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
         </div>
 
         <!-- Verwandte Videos (max. 4) -->
-        <div class="rounded-xl bg-surface/80 border border-gray-200 p-3 space-y-2.5">
+        <div class="rounded-xl bg-slate-100/80 border border-slate-200/90 p-3 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 text-xs font-semibold text-charcoal">
               <i data-lucide="link-2" class="w-3.5 h-3.5 text-forest"></i>
