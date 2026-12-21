@@ -62,6 +62,13 @@ interface GolfRound {
   hcp: number;
 }
 
+type ConditionGroup = 'Hanglage' | 'Untergrund' | 'Wetter' | 'Hindernisse';
+
+interface VideoConditionItem {
+  name: string;
+  group: ConditionGroup;
+}
+
 interface GolfGuruState {
   isCustomData: boolean;
   videos: GolfVideo[];
@@ -69,7 +76,7 @@ interface GolfGuruState {
   videoClubs?: string[];
   videoShotTypes?: string[];
   videoTechniques?: string[];
-  videoConditions?: string[];
+  videoConditions?: VideoConditionItem[];
   videoSituations?: string[];
   tagListsVersion?: number;
   trainings: TrainingSession[];
@@ -146,7 +153,9 @@ const DEFAULT_VIDEO_TECHNIQUES = [
   'Transition & Downswing',
 ];
 
-const DEFAULT_VIDEO_CONDITION_GROUPS: Array<{ label: string; items: string[] }> = [
+const CONDITION_GROUPS: ConditionGroup[] = ['Hanglage', 'Untergrund', 'Wetter', 'Hindernisse'];
+
+const DEFAULT_VIDEO_CONDITION_GROUPS: Array<{ label: ConditionGroup; items: string[] }> = [
   {
     label: 'Hanglage',
     items: ['Ball Above Feet', 'Ball Below Feet', 'Downhill', 'Uphill'],
@@ -174,9 +183,11 @@ const DEFAULT_VIDEO_CONDITION_GROUPS: Array<{ label: string; items: string[] }> 
   },
 ];
 
-const DEFAULT_VIDEO_CONDITIONS = DEFAULT_VIDEO_CONDITION_GROUPS.flatMap((g) => g.items).sort((a, b) =>
-  a.localeCompare(b, 'de', { sensitivity: 'base' })
-);
+const DEFAULT_VIDEO_CONDITIONS: VideoConditionItem[] = DEFAULT_VIDEO_CONDITION_GROUPS.flatMap((g) =>
+  g.items.map((name) => ({ name, group: g.label }))
+).sort((a, b) => a.name.localeCompare(b.name, 'de', { sensitivity: 'base' }));
+
+const DEFAULT_VIDEO_CONDITION_NAMES: string[] = DEFAULT_VIDEO_CONDITIONS.map((c) => c.name);
 
 const TRAINING_CATEGORIES = [
   'Putting',
@@ -197,7 +208,7 @@ function createDefaultData(): GolfGuruState {
     videoClubs: [...DEFAULT_VIDEO_CLUBS],
     videoShotTypes: [...DEFAULT_VIDEO_SHOT_TYPES],
     videoTechniques: [...DEFAULT_VIDEO_TECHNIQUES],
-    videoConditions: [...DEFAULT_VIDEO_CONDITIONS],
+    videoConditions: DEFAULT_VIDEO_CONDITIONS.map((c) => ({ ...c })),
     videos: [
       {
         id: 'vid-1',
@@ -486,9 +497,91 @@ function getVideoTechniques(): string[] {
   return [...list].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
 }
 
+let lastSelectedConditionGroup: ConditionGroup = 'Hanglage';
+
+function isConditionGroup(val: unknown): val is ConditionGroup {
+  return typeof val === 'string' && CONDITION_GROUPS.includes(val as ConditionGroup);
+}
+
+function inferConditionGroup(name: string): ConditionGroup {
+  const lower = name.trim().toLowerCase();
+  for (const grp of DEFAULT_VIDEO_CONDITION_GROUPS) {
+    if (grp.items.some((item) => item.toLowerCase() === lower)) {
+      return grp.label;
+    }
+  }
+  if (/\b(downhill|uphill|downslope|upslope|sidehill|above feet|below feet|hanglage)\b|hang/i.test(lower)) {
+    return 'Hanglage';
+  }
+  if (/wind|regen|kälte|hitze|nebel|schnee|wetter|frost|sturm/i.test(lower)) {
+    return 'Wetter';
+  }
+  if (/baum|bäume|dogleg|wasser|hindernis|graben|busch|zaun|\bob\b/i.test(lower)) {
+    return 'Hindernisse';
+  }
+  return 'Untergrund';
+}
+
+function normalizeVideoConditionItems(raw: unknown): VideoConditionItem[] {
+  if (!Array.isArray(raw)) {
+    return DEFAULT_VIDEO_CONDITIONS.map((c) => ({ ...c }));
+  }
+  const seen = new Set<string>();
+  const result: VideoConditionItem[] = [];
+  for (const entry of raw) {
+    let name = '';
+    let group: ConditionGroup | null = null;
+    if (typeof entry === 'string') {
+      name = entry.trim();
+      group = name ? inferConditionGroup(name) : null;
+    } else if (entry && typeof entry === 'object') {
+      const obj = entry as { name?: unknown; group?: unknown };
+      name = String(obj.name || '').trim();
+      group = isConditionGroup(obj.group) ? obj.group : name ? inferConditionGroup(name) : null;
+    }
+    if (!name || !group) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({ name, group });
+  }
+  return result.sort((a, b) => a.name.localeCompare(b.name, 'de', { sensitivity: 'base' }));
+}
+
+function getVideoConditionItems(): VideoConditionItem[] {
+  return normalizeVideoConditionItems(state.videoConditions);
+}
+
 function getVideoConditions(): string[] {
-  const list = Array.isArray(state.videoConditions) ? state.videoConditions : DEFAULT_VIDEO_CONDITIONS;
-  return [...list].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+  return getVideoConditionItems().map((c) => c.name);
+}
+
+function getConditionGroupMap(): Map<string, ConditionGroup> {
+  const map = new Map<string, ConditionGroup>();
+  for (const item of getVideoConditionItems()) {
+    map.set(item.name, item.group);
+  }
+  return map;
+}
+
+function getConditionGroupForName(name: string, groupMap: Map<string, ConditionGroup>): ConditionGroup {
+  return groupMap.get(name) ?? inferConditionGroup(name);
+}
+
+function buildGroupedConditionNames(names: string[]): Array<{ label: ConditionGroup; items: string[] }> {
+  const groupMap = getConditionGroupMap();
+  const buckets = new Map<ConditionGroup, string[]>();
+  for (const g of CONDITION_GROUPS) buckets.set(g, []);
+  const uniqueNames = Array.from(new Set(names.map((n) => n.trim()).filter(Boolean))).sort((a, b) =>
+    a.localeCompare(b, 'de', { sensitivity: 'base' })
+  );
+  for (const name of uniqueNames) {
+    const grp = getConditionGroupForName(name, groupMap);
+    buckets.get(grp)!.push(name);
+  }
+  return CONDITION_GROUPS.map((label) => ({ label, items: buckets.get(label)! })).filter(
+    (g) => g.items.length > 0
+  );
 }
 
 function normalizeVideoCategory(cat: string, validClubs: string[]): string {
@@ -613,7 +706,7 @@ function migrateLegacyVideoClassification(v: GolfVideo): {
       shotTypesSet.add(tag);
     } else if (DEFAULT_VIDEO_TECHNIQUES.includes(tag)) {
       techSet.add(tag);
-    } else if (DEFAULT_VIDEO_CONDITIONS.includes(tag)) {
+    } else if (DEFAULT_VIDEO_CONDITION_NAMES.includes(tag)) {
       condSet.add(tag);
     } else {
       techSet.add(tag);
@@ -668,13 +761,9 @@ function normalizeState(snapshot: GolfGuruState): GolfGuruState {
       )
     : [...DEFAULT_VIDEO_TECHNIQUES];
 
-  const videoConditions = shouldMigrateToV3
-    ? [...DEFAULT_VIDEO_CONDITIONS]
-    : Array.isArray(snapshot.videoConditions)
-    ? Array.from(new Set(snapshot.videoConditions.map((c) => String(c).trim()).filter(Boolean))).sort((a, b) =>
-        a.localeCompare(b, 'de', { sensitivity: 'base' })
-      )
-    : [...DEFAULT_VIDEO_CONDITIONS];
+  const videoConditions: VideoConditionItem[] = shouldMigrateToV3
+    ? DEFAULT_VIDEO_CONDITIONS.map((c) => ({ ...c }))
+    : normalizeVideoConditionItems(snapshot.videoConditions);
 
   const normalizedVideos: GolfVideo[] = snapshot.videos.map((v) => {
     const hasExplicitV3Fields =
@@ -894,8 +983,19 @@ async function loadCloudState(user: User): Promise<void> {
       writeLocalCache(initial);
       await pushStateToSupabase(user.id, initial);
     } else {
+      const rawConds = (row.data as { videoConditions?: unknown }).videoConditions;
+      const needsConditionObjectMigration =
+        Array.isArray(rawConds) &&
+        rawConds.some(
+          (item) =>
+            typeof item === 'string' ||
+            !item ||
+            typeof item !== 'object' ||
+            !isConditionGroup((item as { group?: unknown }).group)
+        );
       const needsTagMigration =
-        (row.data as Partial<GolfGuruState>).tagListsVersion !== CURRENT_TAG_LISTS_VERSION;
+        (row.data as Partial<GolfGuruState>).tagListsVersion !== CURRENT_TAG_LISTS_VERSION ||
+        needsConditionObjectMigration;
       state = normalizeState(row.data);
       writeLocalCache(state);
       if (needsTagMigration) {
@@ -2036,9 +2136,7 @@ function renderVideosView(): string {
   const allConditions = Array.from(
     new Set([...getVideoConditions(), ...state.videos.flatMap((v) => getVideoConditionsForVideo(v))])
   ).sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
-
-  const defaultGroupedConditionSet = new Set(DEFAULT_VIDEO_CONDITION_GROUPS.flatMap((g) => g.items));
-  const extraConditions = allConditions.filter((c) => !defaultGroupedConditionSet.has(c));
+  const groupedConditions = buildGroupedConditionNames(allConditions);
 
   const hasDropdownOrSearchFilter = Boolean(q || shotQ || techQ || condQ);
 
@@ -2201,26 +2299,17 @@ function renderVideosView(): string {
             }"
           >
             <option value="">Alle Bedingungen</option>
-            ${DEFAULT_VIDEO_CONDITION_GROUPS.map((grp) => {
-              const present = grp.items.filter((item) => allConditions.includes(item));
-              if (present.length === 0) return '';
-              return `<optgroup label="${escapeHtml(grp.label)}">${present
-                .map(
-                  (c) =>
-                    `<option value="${escapeHtml(c)}" ${condQ === c ? 'selected' : ''}>${escapeHtml(c)}</option>`
-                )
-                .join('')}</optgroup>`;
-            }).join('')}
-            ${
-              extraConditions.length > 0
-                ? `<optgroup label="Weitere">${extraConditions
+            ${groupedConditions
+              .map(
+                (grp) =>
+                  `<optgroup label="${escapeHtml(grp.label)}">${grp.items
                     .map(
                       (c) =>
                         `<option value="${escapeHtml(c)}" ${condQ === c ? 'selected' : ''}>${escapeHtml(c)}</option>`
                     )
                     .join('')}</optgroup>`
-                : ''
-            }
+              )
+              .join('')}
           </select>
         </div>
 
@@ -4025,40 +4114,52 @@ function countTermUsage(activeTab: TermsModalTab, term: string): number {
 }
 
 function renderConditionTermPill(
-  term: string,
+  item: VideoConditionItem,
   idx: number,
   editingIndex: number | null,
   confirmingDeleteIndex: number | null
 ): string {
+  const term = item.name;
   if (editingIndex === idx) {
     return `
-      <form onsubmit="submitRenameTerm(event, 'conditions', ${idx})" class="w-full flex items-center gap-1.5 p-1.5 rounded-xl border border-slate-300 focus-within:border-slate-700 bg-slate-100/80">
+      <form onsubmit="submitRenameTerm(event, 'conditions', ${idx})" class="w-full flex flex-wrap sm:flex-nowrap items-center gap-1.5 p-1.5 rounded-xl border border-slate-300 focus-within:border-slate-700 bg-slate-100/80">
         <input
           id="rename-term-input"
           type="text"
           required
           autocomplete="off"
           value="${escapeHtml(term)}"
-          class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-white border border-gray-200 text-xs sm:text-sm text-charcoal focus:outline-none focus:border-slate-700"
+          class="flex-1 min-w-[140px] px-2.5 py-1 rounded-lg bg-white border border-gray-200 text-xs sm:text-sm text-charcoal focus:outline-none focus:border-slate-700"
         />
-        <button
-          type="submit"
-          title="Speichern"
-          aria-label="Speichern"
-          class="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold min-h-[32px] shrink-0 inline-flex items-center gap-1"
+        <select
+          id="rename-condition-group"
+          aria-label="Gruppe wählen"
+          class="px-2 py-1 rounded-lg bg-white border border-gray-200 text-xs text-slate-700 font-medium focus:outline-none focus:border-slate-700 min-h-[32px] shrink-0"
         >
-          <i data-lucide="check" class="w-3.5 h-3.5 pointer-events-none"></i>
-          <span>Speichern</span>
-        </button>
-        <button
-          type="button"
-          onclick="openTermsModal('conditions')"
-          title="Abbrechen"
-          aria-label="Abbrechen"
-          class="w-8 h-8 rounded-lg bg-white border border-gray-200 text-charcoal hover:bg-gray-100 flex items-center justify-center shrink-0"
-        >
-          <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
-        </button>
+          ${CONDITION_GROUPS.map(
+            (g) => `<option value="${escapeHtml(g)}" ${item.group === g ? 'selected' : ''}>${escapeHtml(g)}</option>`
+          ).join('')}
+        </select>
+        <div class="flex items-center gap-1.5 shrink-0 ml-auto sm:ml-0">
+          <button
+            type="submit"
+            title="Speichern"
+            aria-label="Speichern"
+            class="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold min-h-[32px] shrink-0 inline-flex items-center gap-1"
+          >
+            <i data-lucide="check" class="w-3.5 h-3.5 pointer-events-none"></i>
+            <span>Speichern</span>
+          </button>
+          <button
+            type="button"
+            onclick="openTermsModal('conditions')"
+            title="Abbrechen"
+            aria-label="Abbrechen"
+            class="w-8 h-8 rounded-lg bg-white border border-gray-200 text-charcoal hover:bg-gray-100 flex items-center justify-center shrink-0"
+          >
+            <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
+          </button>
+        </div>
       </form>
     `;
   }
@@ -4179,45 +4280,24 @@ function openTermsModal(
     if (items.length === 0) {
       pillListHtml = `<div class="p-4 text-center text-xs text-muted">Noch keine Tags vorhanden.</div>`;
     } else if (isCond) {
-      const groupedIndices = new Set<number>();
-      const groupBlocks = DEFAULT_VIDEO_CONDITION_GROUPS.map((grp) => {
-        const matched = grp.items
-          .map((label) => {
-            const idx = items.indexOf(label);
-            if (idx !== -1) groupedIndices.add(idx);
-            return idx !== -1 ? { term: label, idx } : null;
-          })
-          .filter((x): x is { term: string; idx: number } => Boolean(x));
+      const condItems = getVideoConditionItems();
+      const groupBlocks = CONDITION_GROUPS.map((groupLabel) => {
+        const matched = condItems
+          .map((item, idx) => ({ item, idx }))
+          .filter(({ item }) => item.group === groupLabel);
         if (matched.length === 0) return '';
         return `
           <div class="space-y-1.5">
-            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">${escapeHtml(grp.label)}</div>
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">${escapeHtml(groupLabel)}</div>
             <div class="flex flex-wrap gap-2">
               ${matched
-                .map(({ term, idx }) => renderConditionTermPill(term, idx, editingIndex, confirmingDeleteIndex))
+                .map(({ item, idx }) => renderConditionTermPill(item, idx, editingIndex, confirmingDeleteIndex))
                 .join('')}
             </div>
           </div>
         `;
       }).join('');
-
-      const extraItems = items
-        .map((term, idx) => ({ term, idx }))
-        .filter(({ idx }) => !groupedIndices.has(idx));
-      const extraBlock =
-        extraItems.length > 0
-          ? `
-            <div class="space-y-1.5">
-              <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Weitere</div>
-              <div class="flex flex-wrap gap-2">
-                ${extraItems
-                  .map(({ term, idx }) => renderConditionTermPill(term, idx, editingIndex, confirmingDeleteIndex))
-                  .join('')}
-              </div>
-            </div>
-          `
-          : '';
-      pillListHtml = `<div class="space-y-3">${groupBlocks}${extraBlock}</div>`;
+      pillListHtml = `<div class="space-y-3">${groupBlocks}</div>`;
     } else {
       pillListHtml = `
         <div class="flex flex-wrap gap-2">
@@ -4349,15 +4429,31 @@ function openTermsModal(
           </button>
         </div>
 
-        <form onsubmit="submitAddTerm(event, '${activeTab}')" class="flex gap-2">
+        <form onsubmit="submitAddTerm(event, '${activeTab}')" class="flex flex-wrap sm:flex-nowrap gap-2">
           <input
             id="new-term-input"
             type="text"
             required
             autocomplete="off"
             placeholder="${placeholderText}"
-            class="flex-1 min-w-0 px-3.5 py-2 rounded-xl bg-surface border border-gray-200 text-charcoal focus:outline-none ${inputFocusBorderClass} focus:bg-white"
+            class="flex-1 min-w-[160px] px-3.5 py-2 rounded-xl bg-surface border border-gray-200 text-charcoal focus:outline-none ${inputFocusBorderClass} focus:bg-white min-h-[44px]"
           />
+          ${
+            isCond
+              ? `
+                <select
+                  id="new-condition-group"
+                  aria-label="Gruppe für neue Bedingung"
+                  class="px-3 py-2 rounded-xl bg-surface border border-gray-200 text-xs sm:text-sm font-medium text-slate-700 focus:outline-none focus:border-slate-700 focus:bg-white min-h-[44px] shrink-0"
+                >
+                  ${CONDITION_GROUPS.map(
+                    (g) =>
+                      `<option value="${escapeHtml(g)}" ${lastSelectedConditionGroup === g ? 'selected' : ''}>${escapeHtml(g)}</option>`
+                  ).join('')}
+                </select>
+              `
+              : ''
+          }
           <button
             type="submit"
             class="px-4 py-2 rounded-xl ${accentBtnClass} text-xs sm:text-sm font-semibold transition-ui min-h-[44px] whitespace-nowrap shrink-0"
@@ -4503,23 +4599,34 @@ function submitAddTerm(e: Event, activeTab: TermsModalTab): void {
 
   if (activeTab === 'clubs') {
     state.videoClubs = [...currentList, val];
+  } else if (activeTab === 'conditions') {
+    const groupSelect = document.getElementById('new-condition-group') as HTMLSelectElement | null;
+    const rawGroup = groupSelect?.value;
+    const chosenGroup: ConditionGroup = isConditionGroup(rawGroup) ? rawGroup : inferConditionGroup(val);
+    lastSelectedConditionGroup = chosenGroup;
+    const nextConds = [...getVideoConditionItems(), { name: val, group: chosenGroup }].sort((a, b) =>
+      a.name.localeCompare(b.name, 'de', { sensitivity: 'base' })
+    );
+    state.videoConditions = nextConds;
   } else {
     const updated = [...currentList, val].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
     if (activeTab === 'pros') {
       state.videoPros = updated;
     } else if (activeTab === 'shotTypes') {
       state.videoShotTypes = updated;
-    } else if (activeTab === 'techniques') {
-      state.videoTechniques = updated;
     } else {
-      state.videoConditions = updated;
+      state.videoTechniques = updated;
     }
   }
 
   saveState();
   renderActiveView();
   openTermsModal(activeTab);
-  showToast(`„${val}“ hinzugefügt.`);
+  showToast(
+    activeTab === 'conditions'
+      ? `„${val}“ in „${lastSelectedConditionGroup}“ hinzugefügt.`
+      : `„${val}“ hinzugefügt.`
+  );
 }
 
 function submitRenameTerm(e: Event, activeTab: TermsModalTab, idx: number): void {
@@ -4534,6 +4641,45 @@ function submitRenameTerm(e: Event, activeTab: TermsModalTab, idx: number): void
 
   if (currentList.some((x, i) => i !== idx && x.toLowerCase() === nextVal.toLowerCase())) {
     showToast('Ein Eintrag mit diesem Namen existiert bereits.', 'error');
+    return;
+  }
+
+  if (activeTab === 'conditions') {
+    const condItems = getVideoConditionItems();
+    const oldItem = condItems[idx];
+    if (!oldItem) return;
+    const groupSelect = document.getElementById('rename-condition-group') as HTMLSelectElement | null;
+    const rawGroup = groupSelect?.value;
+    const nextGroup: ConditionGroup = isConditionGroup(rawGroup) ? rawGroup : oldItem.group;
+    lastSelectedConditionGroup = nextGroup;
+
+    state.videoConditions = condItems
+      .map((item, i) => (i === idx ? { name: nextVal, group: nextGroup } : item))
+      .sort((a, b) => a.name.localeCompare(b.name, 'de', { sensitivity: 'base' }));
+
+    if (oldVal !== nextVal) {
+      state.videos.forEach((v) => {
+        const current = getVideoConditionsForVideo(v);
+        if (current.includes(oldVal)) {
+          const nextArr = Array.from(new Set(current.map((c) => (c === oldVal ? nextVal : c))));
+          v.conditions = nextArr;
+          v.situations = nextArr;
+          v.situation = nextArr[0] || '';
+        }
+      });
+      if (videoConditionFilter === oldVal) videoConditionFilter = nextVal;
+    }
+
+    saveState();
+    renderActiveView();
+    openTermsModal(activeTab);
+    if (oldVal === nextVal && oldItem.group !== nextGroup) {
+      showToast(`„${nextVal}“ nach „${nextGroup}“ verschoben.`);
+    } else if (oldVal !== nextVal && oldItem.group !== nextGroup) {
+      showToast(`„${oldVal}“ in „${nextVal}“ umbenannt (${nextGroup}).`);
+    } else {
+      showToast(`„${oldVal}“ in „${nextVal}“ umbenannt.`);
+    }
     return;
   }
 
@@ -4567,7 +4713,7 @@ function submitRenameTerm(e: Event, activeTab: TermsModalTab, idx: number): void
         }
       });
       if (videoShotTypeFilter === oldVal) videoShotTypeFilter = nextVal;
-    } else if (activeTab === 'techniques') {
+    } else {
       state.videoTechniques = updated;
       state.videos.forEach((v) => {
         const current = getVideoTechniquesForVideo(v);
@@ -4581,18 +4727,6 @@ function submitRenameTerm(e: Event, activeTab: TermsModalTab, idx: number): void
         }
       });
       if (videoTechniqueFilter === oldVal) videoTechniqueFilter = nextVal;
-    } else {
-      state.videoConditions = updated;
-      state.videos.forEach((v) => {
-        const current = getVideoConditionsForVideo(v);
-        if (current.includes(oldVal)) {
-          const nextArr = Array.from(new Set(current.map((c) => (c === oldVal ? nextVal : c))));
-          v.conditions = nextArr;
-          v.situations = nextArr;
-          v.situation = nextArr[0] || '';
-        }
-      });
-      if (videoConditionFilter === oldVal) videoConditionFilter = nextVal;
     }
   }
 
@@ -4649,7 +4783,7 @@ function removeTerm(activeTab: TermsModalTab, idx: number): void {
     });
     if (videoTechniqueFilter === target) videoTechniqueFilter = '';
   } else {
-    state.videoConditions = updated;
+    state.videoConditions = getVideoConditionItems().filter((_, i) => i !== idx);
     state.videos.forEach((v) => {
       const current = getVideoConditionsForVideo(v);
       if (current.includes(target)) {
@@ -4803,11 +4937,17 @@ function confirmInlineConditionAdd(): void {
     return;
   }
 
-  const currentList = getVideoConditions();
-  const existing = currentList.find((x) => x.toLowerCase() === val.toLowerCase());
-  const finalVal = existing || val;
+  const currentItems = getVideoConditionItems();
+  const existing = currentItems.find((x) => x.name.toLowerCase() === val.toLowerCase());
+  const finalVal = existing ? existing.name : val;
   if (!existing) {
-    state.videoConditions = [...currentList, val].sort((a, b) => a.localeCompare(b, 'de', { sensitivity: 'base' }));
+    const groupSelect = document.getElementById('inline-condition-group') as HTMLSelectElement | null;
+    const rawGroup = groupSelect?.value;
+    const chosenGroup: ConditionGroup = isConditionGroup(rawGroup) ? rawGroup : inferConditionGroup(val);
+    lastSelectedConditionGroup = chosenGroup;
+    state.videoConditions = [...currentItems, { name: val, group: chosenGroup }].sort((a, b) =>
+      a.name.localeCompare(b.name, 'de', { sensitivity: 'base' })
+    );
     saveState();
   }
 
@@ -4818,7 +4958,9 @@ function confirmInlineConditionAdd(): void {
 
   if (input) input.value = '';
   document.getElementById('inline-condition-add-row')?.classList.add('hidden');
-  showToast(existing ? `„${finalVal}“ hinzugefügt.` : `„${finalVal}“ erstellt.`);
+  showToast(
+    existing ? `„${finalVal}“ hinzugefügt.` : `„${finalVal}“ in „${lastSelectedConditionGroup}“ erstellt.`
+  );
 }
 
 function getModalTagUsageCount(group: 'shotTypes' | 'techniques' | 'conditions', tag: string): number {
@@ -4934,32 +5076,18 @@ function renderVideoModalTagPills(): void {
   }
 
   if (condPillsEl) {
-    const allCond = Array.from(new Set([...getVideoConditions(), ...draftVideoConditions])).sort((a, b) =>
-      a.localeCompare(b, 'de', { sensitivity: 'base' })
-    );
-    const groupedSet = new Set<string>();
-    const groupHtml = DEFAULT_VIDEO_CONDITION_GROUPS.map((grp) => {
-      const items = grp.items.filter((item) => allCond.includes(item));
-      if (items.length === 0) return '';
-      items.forEach((item) => groupedSet.add(item));
-      return `
-        <div class="space-y-1">
-          <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">${escapeHtml(grp.label)}</div>
-          <div class="flex flex-wrap gap-1.5">${items.map((tag) => renderConditionPillButton(tag)).join('')}</div>
-        </div>
-      `;
-    }).join('');
-    const extraConds = allCond.filter((tag) => !groupedSet.has(tag));
-    const extraHtml =
-      extraConds.length > 0
-        ? `
+    const allCond = Array.from(new Set([...getVideoConditions(), ...draftVideoConditions]));
+    const grouped = buildGroupedConditionNames(allCond);
+    condPillsEl.innerHTML = grouped
+      .map(
+        (grp) => `
           <div class="space-y-1">
-            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Weitere</div>
-            <div class="flex flex-wrap gap-1.5">${extraConds.map((tag) => renderConditionPillButton(tag)).join('')}</div>
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">${escapeHtml(grp.label)}</div>
+            <div class="flex flex-wrap gap-1.5">${grp.items.map((tag) => renderConditionPillButton(tag)).join('')}</div>
           </div>
         `
-        : '';
-    condPillsEl.innerHTML = `${groupHtml}${extraHtml}`;
+      )
+      .join('');
   }
 }
 
@@ -5342,15 +5470,25 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
                 <i data-lucide="plus" class="w-3.5 h-3.5"></i>
               </button>
             </div>
-            <div id="inline-condition-add-row" class="hidden flex items-center gap-1.5">
+            <div id="inline-condition-add-row" class="hidden flex flex-wrap sm:flex-nowrap items-center gap-1.5">
               <input
                 id="inline-condition-input"
                 type="text"
                 autocomplete="off"
                 placeholder="Neue Bedingung..."
                 onkeydown="if(event.key==='Enter'){event.preventDefault();confirmInlineConditionAdd();}"
-                class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs focus:outline-none focus:border-slate-700"
+                class="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs focus:outline-none focus:border-slate-700 min-h-[34px]"
               />
+              <select
+                id="inline-condition-group"
+                aria-label="Gruppe wählen"
+                class="px-2 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-700 min-h-[34px] shrink-0"
+              >
+                ${CONDITION_GROUPS.map(
+                  (g) =>
+                    `<option value="${escapeHtml(g)}" ${lastSelectedConditionGroup === g ? 'selected' : ''}>${escapeHtml(g)}</option>`
+                ).join('')}
+              </select>
               <button
                 type="button"
                 onclick="confirmInlineConditionAdd()"
