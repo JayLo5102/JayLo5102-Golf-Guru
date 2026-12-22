@@ -127,6 +127,7 @@ const DEFAULT_VIDEO_CLUBS = [
 const CURRENT_TAG_LISTS_VERSION = 3;
 const MAX_VIDEO_SHOT_TYPES = 2;
 const MAX_VIDEO_TECHNIQUES = 3;
+const MAX_VIDEO_SNAPSHOTS = 6;
 
 const DEFAULT_VIDEO_SHOT_TYPES = [
   'Bunkerschlag',
@@ -813,7 +814,7 @@ function normalizeState(snapshot: GolfGuruState): GolfGuruState {
       snapshots: Array.isArray(v.snapshots)
         ? v.snapshots
             .filter((s): s is VideoSnapshot => Boolean(s && isSafeImageDataUrl(s.dataUrl)))
-            .slice(0, 4)
+            .slice(0, MAX_VIDEO_SNAPSHOTS)
             .map((s) => ({
               id: s.id || generateId('snap'),
               dataUrl: s.dataUrl,
@@ -2613,7 +2614,7 @@ function renderVideoCard(v: GolfVideo): string {
               ? `
                 <div class="flex items-center gap-1.5 flex-wrap pt-2" aria-label="Video Snapshots">
                   ${v.snapshots
-                    .slice(0, 4)
+                    .slice(0, MAX_VIDEO_SNAPSHOTS)
                     .map((snap, idx) =>
                       isSafeImageDataUrl(snap.dataUrl)
                         ? `
@@ -3527,7 +3528,7 @@ function closeModal(): void {
 }
 
 function handleEscapeModal(e: KeyboardEvent): void {
-  if (e.key === 'Escape') closeModal();
+  if (e.key === 'Escape' && !activeLightboxVideoId) closeModal();
 }
 
 function compressImageToJpeg(file: Blob, maxWidth = 750, quality = 0.75): Promise<string> {
@@ -3581,10 +3582,10 @@ function renderVideoModalSnapshots(): void {
   const uploadBtn = document.getElementById('vid-snapshot-upload-label');
 
   if (countLabel) {
-    countLabel.textContent = `(${draftVideoSnapshots.length}/4)`;
+    countLabel.textContent = `(${draftVideoSnapshots.length}/${MAX_VIDEO_SNAPSHOTS})`;
   }
   if (uploadBtn) {
-    const atLimit = draftVideoSnapshots.length >= 4;
+    const atLimit = draftVideoSnapshots.length >= MAX_VIDEO_SNAPSHOTS;
     uploadBtn.classList.toggle('opacity-50', atLimit);
     uploadBtn.classList.toggle('pointer-events-none', atLimit);
   }
@@ -3602,7 +3603,7 @@ function renderVideoModalSnapshots(): void {
       return `
         <div
           data-snapshot-tile="${snap.id}"
-          class="relative rounded-xl border border-gray-200 bg-surface p-2 space-y-1.5 transition-all"
+          class="relative min-w-0 rounded-xl border border-gray-200 bg-white/90 p-1.5 space-y-1.5 transition-all"
         >
           <div
             data-snapshot-mouse-drag="${snap.id}"
@@ -3612,7 +3613,7 @@ function renderVideoModalSnapshots(): void {
               src="${snap.dataUrl}"
               alt="${escapeHtml(snap.caption || `Snapshot ${idx + 1}`)}"
               draggable="false"
-              class="w-full h-24 object-cover rounded-lg bg-white border border-gray-200 select-none"
+              class="w-full h-20 sm:h-24 object-cover rounded-lg bg-white border border-gray-200 select-none"
             />
             <span
               class="absolute top-1.5 left-1.5 w-5 h-5 rounded-md bg-charcoal/85 text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-sm pointer-events-none"
@@ -3620,15 +3621,26 @@ function renderVideoModalSnapshots(): void {
             >
               ${idx + 1}
             </span>
-            <button
-              type="button"
-              onclick="removeDraftSnapshot('${snap.id}')"
-              aria-label="Snapshot entfernen"
-              title="Entfernen"
-              class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-charcoal/85 text-white hover:bg-red-600 flex items-center justify-center shadow-sm transition-ui"
-            >
-              <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
-            </button>
+            <div class="absolute top-1.5 right-1.5 flex items-center gap-1">
+              <button
+                type="button"
+                onclick="openSnapshotLightbox('__draft__', ${idx})"
+                aria-label="Snapshot vergrößern"
+                title="Vergrößern"
+                class="w-6 h-6 rounded-full bg-charcoal/85 text-white hover:bg-forest flex items-center justify-center shadow-sm transition-ui cursor-pointer"
+              >
+                <i data-lucide="zoom-in" class="w-3 h-3 pointer-events-none"></i>
+              </button>
+              <button
+                type="button"
+                onclick="removeDraftSnapshot('${snap.id}')"
+                aria-label="Snapshot entfernen"
+                title="Entfernen"
+                class="w-6 h-6 rounded-full bg-charcoal/85 text-white hover:bg-red-600 flex items-center justify-center shadow-sm transition-ui cursor-pointer"
+              >
+                <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
+              </button>
+            </div>
           </div>
           <input
             type="text"
@@ -3636,18 +3648,18 @@ function renderVideoModalSnapshots(): void {
             value="${escapeHtml(snap.caption || '')}"
             oninput="updateDraftSnapshotCaption('${snap.id}', this.value)"
             placeholder="z. B. Setup, Impact..."
-            class="w-full px-2.5 py-1.5 rounded-lg bg-white border border-gray-200 text-xs text-charcoal placeholder:text-muted focus:outline-none focus:border-forest"
+            class="w-full min-w-0 px-2 py-1 rounded-lg bg-white border border-gray-200 text-xs text-charcoal placeholder:text-muted focus:outline-none focus:border-forest"
           />
-          <div class="flex items-center justify-between gap-1.5 pt-0.5">
+          <div class="flex items-center justify-between gap-1 pt-0.5">
             <button
               type="button"
               data-snapshot-drag-handle="${snap.id}"
               title="Snapshot ziehen, um Reihenfolge zu ändern"
               aria-label="Snapshot verschieben"
-              class="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] text-gray-400 hover:text-gray-700 hover:bg-white cursor-grab active:cursor-grabbing touch-none select-none transition-colors"
+              class="inline-flex items-center gap-1 px-1 py-0.5 rounded-md text-[11px] text-gray-400 hover:text-gray-700 hover:bg-slate-100 cursor-grab active:cursor-grabbing touch-none select-none transition-colors"
             >
               <i data-lucide="grip-vertical" class="w-3.5 h-3.5 pointer-events-none"></i>
-              <span class="hidden sm:inline pointer-events-none">Ziehen</span>
+              <span class="hidden md:inline pointer-events-none">Ziehen</span>
             </button>
             <div class="flex items-center gap-1">
               <button
@@ -3656,13 +3668,13 @@ function renderVideoModalSnapshots(): void {
                 ${isFirst ? 'disabled' : ''}
                 title="Nach links verschieben"
                 aria-label="Snapshot nach links verschieben"
-                class="w-7 h-7 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-charcoal transition-ui ${
+                class="w-6 h-6 rounded-md bg-white border border-gray-200 flex items-center justify-center text-charcoal transition-ui ${
                   isFirst
                     ? 'opacity-35 cursor-not-allowed'
                     : 'hover:bg-mint/60 hover:border-forest/40 hover:text-forest cursor-pointer'
                 }"
               >
-                <i data-lucide="arrow-left" class="w-3.5 h-3.5 pointer-events-none"></i>
+                <i data-lucide="arrow-left" class="w-3 h-3 pointer-events-none"></i>
               </button>
               <button
                 type="button"
@@ -3670,13 +3682,13 @@ function renderVideoModalSnapshots(): void {
                 ${isLast ? 'disabled' : ''}
                 title="Nach rechts verschieben"
                 aria-label="Snapshot nach rechts verschieben"
-                class="w-7 h-7 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-charcoal transition-ui ${
+                class="w-6 h-6 rounded-md bg-white border border-gray-200 flex items-center justify-center text-charcoal transition-ui ${
                   isLast
                     ? 'opacity-35 cursor-not-allowed'
                     : 'hover:bg-mint/60 hover:border-forest/40 hover:text-forest cursor-pointer'
                 }"
               >
-                <i data-lucide="arrow-right" class="w-3.5 h-3.5 pointer-events-none"></i>
+                <i data-lucide="arrow-right" class="w-3 h-3 pointer-events-none"></i>
               </button>
             </div>
           </div>
@@ -3843,9 +3855,9 @@ function attachSnapshotModalDragHandlers(): void {
 
 async function addCompressedSnapshotFiles(files: File[]): Promise<void> {
   if (!files.length) return;
-  const remaining = 4 - draftVideoSnapshots.length;
+  const remaining = MAX_VIDEO_SNAPSHOTS - draftVideoSnapshots.length;
   if (remaining <= 0) {
-    showToast('Maximal 4 Snapshots pro Video möglich.', 'error');
+    showToast(`Maximal ${MAX_VIDEO_SNAPSHOTS} Snapshots pro Video möglich.`, 'error');
     return;
   }
 
@@ -3873,7 +3885,7 @@ async function addCompressedSnapshotFiles(files: File[]): Promise<void> {
     showToast(added === 1 ? 'Snapshot komprimiert & hinzugefügt.' : `${added} Snapshots hinzugefügt.`);
   }
   if (files.length > remaining) {
-    showToast('Maximal 4 Snapshots pro Video möglich.', 'error');
+    showToast(`Maximal ${MAX_VIDEO_SNAPSHOTS} Snapshots pro Video möglich.`, 'error');
   }
 }
 
@@ -3937,10 +3949,19 @@ function getOrCreateLightboxRoot(): HTMLElement {
 
 function renderSnapshotLightbox(): void {
   const root = getOrCreateLightboxRoot();
-  const video = activeLightboxVideoId ? state.videos.find((v) => v.id === activeLightboxVideoId) : null;
-  const snapshots = (video?.snapshots || []).filter((s) => isSafeImageDataUrl(s.dataUrl));
+  const isDraftPreview = activeLightboxVideoId === '__draft__';
+  const video =
+    !isDraftPreview && activeLightboxVideoId
+      ? state.videos.find((v) => v.id === activeLightboxVideoId) || null
+      : null;
+  const snapshots = (isDraftPreview ? draftVideoSnapshots : video?.snapshots || []).filter((s) =>
+    isSafeImageDataUrl(s.dataUrl)
+  );
+  const titleLabel = isDraftPreview
+    ? ((document.getElementById('vid-title') as HTMLInputElement | null)?.value.trim() || 'Snapshot-Vorschau')
+    : video?.title || '';
 
-  if (!video || snapshots.length === 0) {
+  if ((!isDraftPreview && !video) || snapshots.length === 0) {
     closeSnapshotLightbox();
     return;
   }
@@ -3989,7 +4010,7 @@ function renderSnapshotLightbox(): void {
     <div class="relative z-10 flex flex-col items-center max-w-[92vw] max-h-[88vh] pointer-events-none">
       <img
         src="${current.dataUrl}"
-        alt="${escapeHtml(current.caption || video.title)}"
+        alt="${escapeHtml(current.caption || titleLabel)}"
         class="max-h-[76vh] max-w-[90vw] object-contain rounded-xl shadow-2xl pointer-events-auto"
       />
       <div class="mt-3 text-center space-y-1 pointer-events-auto max-w-lg px-4">
@@ -3998,7 +4019,7 @@ function renderSnapshotLightbox(): void {
             ? `<p class="text-sm font-medium text-white">${escapeHtml(current.caption.trim())}</p>`
             : ''
         }
-        <p class="text-xs text-white/70">${escapeHtml(video.title)}${total > 1 ? ` · ${safeIndex + 1} / ${total}` : ''}</p>
+        <p class="text-xs text-white/70">${escapeHtml(titleLabel)}${total > 1 ? ` · ${safeIndex + 1} / ${total}` : ''}</p>
       </div>
     </div>
   `;
@@ -5299,7 +5320,7 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
   draftVideoConditions = editing ? getVideoConditionsForVideo(editing) : [];
   draftVideoSnapshots = (editing?.snapshots || [])
     .filter((s) => isSafeImageDataUrl(s.dataUrl))
-    .slice(0, 4)
+    .slice(0, MAX_VIDEO_SNAPSHOTS)
     .map((s) => ({ ...s }));
   const analysisText =
     editing && editing.analysis
@@ -5523,13 +5544,13 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
           <textarea id="vid-analysis" rows="3" placeholder="0:40 Ausgangsposition und Gewichtsverteilung&#10;[1:25] Drill mit Alignment-Stick" class="w-full px-3.5 py-2.5 rounded-xl bg-amber-50/60 border border-amber-200/80 text-charcoal placeholder:text-muted/80 focus:outline-none focus:border-amber-500 focus:bg-white transition-ui">${escapeHtml(analysisText)}</textarea>
         </div>
 
-        <!-- Snapshots / Standbilder (max. 4) -->
+        <!-- Snapshots / Standbilder (max. ${MAX_VIDEO_SNAPSHOTS}) -->
         <div class="rounded-xl bg-slate-100/80 border border-slate-200/90 p-3 space-y-2">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1.5 text-xs font-semibold text-charcoal">
               <i data-lucide="camera" class="w-3.5 h-3.5 text-forest"></i>
-              <span>Snapshots / Standbilder (max. 4)</span>
-              <span id="vid-snapshots-count" class="text-muted font-normal tabular-nums">(${draftVideoSnapshots.length}/4)</span>
+              <span>Snapshots / Standbilder (max. ${MAX_VIDEO_SNAPSHOTS})</span>
+              <span id="vid-snapshots-count" class="text-muted font-normal tabular-nums">(${draftVideoSnapshots.length}/${MAX_VIDEO_SNAPSHOTS})</span>
             </div>
             <label
               id="vid-snapshot-upload-label"
@@ -5548,7 +5569,7 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
             </label>
           </div>
           <p class="text-[11px] text-muted">Auf dem Mac kannst du Screenshots im geöffneten Fenster auch direkt per <strong>Cmd + V</strong> einfügen.</p>
-          <div id="vid-snapshots-preview" class="grid grid-cols-2 gap-2.5"></div>
+          <div id="vid-snapshots-preview" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
         </div>
 
         <!-- Verwandte Videos (max. 4) -->
@@ -5639,7 +5660,7 @@ function submitVideoForm(e: Event, editId: string | null): void {
   const pinned = (document.getElementById('vid-pinned') as HTMLInputElement).checked;
   const snapshots = draftVideoSnapshots
     .filter((s) => isSafeImageDataUrl(s.dataUrl))
-    .slice(0, 4)
+    .slice(0, MAX_VIDEO_SNAPSHOTS)
     .map((s) => ({
       id: s.id,
       dataUrl: s.dataUrl,
