@@ -127,7 +127,7 @@ const DEFAULT_VIDEO_CLUBS = [
 const CURRENT_TAG_LISTS_VERSION = 3;
 const MAX_VIDEO_SHOT_TYPES = 2;
 const MAX_VIDEO_TECHNIQUES = 3;
-const MAX_VIDEO_SNAPSHOTS = 6;
+const MAX_VIDEO_SNAPSHOTS = 8;
 
 const DEFAULT_VIDEO_SHOT_TYPES = [
   'Bunkerschlag',
@@ -2612,7 +2612,7 @@ function renderVideoCard(v: GolfVideo): string {
           ${
             Array.isArray(v.snapshots) && v.snapshots.length > 0
               ? `
-                <div class="flex items-center gap-1.5 flex-wrap pt-2" aria-label="Video Snapshots">
+                <div class="grid grid-cols-3 gap-1.5 pt-2" aria-label="Video Snapshots">
                   ${v.snapshots
                     .slice(0, MAX_VIDEO_SNAPSHOTS)
                     .map((snap, idx) =>
@@ -2623,13 +2623,19 @@ function renderVideoCard(v: GolfVideo): string {
                             onclick="openSnapshotLightbox('${v.id}', ${idx})"
                             title="${escapeHtml(snap.caption || `Snapshot ${idx + 1} vergrößern`)}"
                             aria-label="${escapeHtml(snap.caption || `Snapshot ${idx + 1} vergrößern`)}"
-                            class="shrink-0 rounded-md overflow-hidden border border-gray-200 hover:border-forest focus-visible:outline-2 focus-visible:outline-forest transition-ui cursor-pointer"
+                            class="group relative w-full aspect-[4/3] rounded-md overflow-hidden border border-gray-200 hover:border-forest focus-visible:outline-2 focus-visible:outline-forest transition-ui cursor-pointer bg-surface"
                           >
                             <img
                               src="${snap.dataUrl}"
                               alt="${escapeHtml(snap.caption || v.title)}"
-                              class="w-10 h-10 rounded-md object-cover block"
+                              class="w-full h-full object-cover block"
                             />
+                            <span
+                              class="pointer-events-none absolute bottom-1 right-1 w-5 h-5 rounded-full bg-charcoal/70 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                              aria-hidden="true"
+                            >
+                              <i data-lucide="zoom-in" class="w-3 h-3"></i>
+                            </span>
                           </button>
                         `
                         : ''
@@ -3477,32 +3483,134 @@ function handleAddWedge(e: Event): void {
 // =========================================================================
 // 8. MODAL SYSTEM
 // =========================================================================
+let modalDragOffset = { x: 0, y: 0 };
+let activeModalTitle = '';
+let cleanupActiveModalDrag: (() => void) | null = null;
+
+function applyModalDragTransform(): void {
+  const dragEl = document.getElementById('modal-drag-container');
+  if (dragEl) {
+    dragEl.style.transform = `translate(${modalDragOffset.x}px, ${modalDragOffset.y}px)`;
+  }
+}
+
+function attachModalDragHandlers(): void {
+  if (cleanupActiveModalDrag) {
+    cleanupActiveModalDrag();
+    cleanupActiveModalDrag = null;
+  }
+
+  const header = document.getElementById('modal-drag-header');
+  const dragEl = document.getElementById('modal-drag-container');
+  if (!header || !dragEl) return;
+
+  const onPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, select, textarea')) return;
+
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const originOffsetX = modalDragOffset.x;
+    const originOffsetY = modalDragOffset.y;
+    const rect = dragEl.getBoundingClientRect();
+    const baseLeft = rect.left - originOffsetX;
+    const baseTop = rect.top - originOffsetY;
+
+    const minX = 60 - (baseLeft + rect.width);
+    const maxX = window.innerWidth - 60 - baseLeft;
+    const minY = -baseTop;
+    const maxY = window.innerHeight - 56 - baseTop;
+
+    if (cleanupActiveModalDrag) {
+      cleanupActiveModalDrag();
+      cleanupActiveModalDrag = null;
+    }
+
+    const onPointerMove = (moveEvent: PointerEvent): void => {
+      const nextX = originOffsetX + (moveEvent.clientX - startX);
+      const nextY = originOffsetY + (moveEvent.clientY - startY);
+      modalDragOffset = {
+        x: Math.min(Math.max(nextX, minX), maxX),
+        y: Math.min(Math.max(nextY, minY), maxY),
+      };
+      applyModalDragTransform();
+    };
+
+    const finishDrag = (): void => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+      if (cleanupActiveModalDrag === finishDrag) {
+        cleanupActiveModalDrag = null;
+      }
+    };
+
+    cleanupActiveModalDrag = finishDrag;
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+  };
+
+  header.addEventListener('pointerdown', onPointerDown);
+}
+
 function showModal(title: string, bodyHtml: string, maxWidthClass = 'sm:max-w-lg'): void {
   const root = document.getElementById('modal-root');
   if (!root) return;
+  const wasOpen = !root.classList.contains('hidden');
+  const isSameModalRefresh = wasOpen && activeModalTitle === title;
+  if (!isSameModalRefresh) {
+    modalDragOffset = { x: 0, y: 0 };
+  }
+  activeModalTitle = title;
+
+  if (cleanupActiveModalDrag) {
+    cleanupActiveModalDrag();
+    cleanupActiveModalDrag = null;
+  }
+
   isVideoModalOpen = false;
   document.removeEventListener('paste', handleVideoModalPaste);
   root.className = 'fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-sm p-0 sm:p-4';
   root.innerHTML = `
     <div class="fixed inset-0" onclick="closeModal()" aria-hidden="true"></div>
-    <div class="relative z-10 w-full ${maxWidthClass} bg-white rounded-t-3xl sm:rounded-2xl border border-gray-200 shadow-xl max-h-[92vh] flex flex-col modal-enter safe-bottom">
-      <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200 shrink-0">
-        <h2 class="text-base sm:text-lg font-bold text-charcoal pr-4 truncate">${escapeHtml(title)}</h2>
-        <button
-          type="button"
-          onclick="closeModal()"
-          aria-label="Modal schließen"
-          class="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-xl text-muted hover:text-charcoal hover:bg-surface transition-ui shrink-0"
+    <div
+      id="modal-drag-container"
+      style="transform: translate(${modalDragOffset.x}px, ${modalDragOffset.y}px);"
+      class="relative z-10 w-full ${maxWidthClass}"
+    >
+      <div class="w-full bg-white rounded-t-3xl sm:rounded-2xl border border-gray-200 shadow-xl max-h-[92vh] flex flex-col ${
+        isSameModalRefresh ? '' : 'modal-enter'
+      } safe-bottom">
+        <div
+          id="modal-drag-header"
+          title="Zum Verschieben ziehen"
+          class="flex items-center justify-between px-6 py-4 border-b border-gray-200 shrink-0 cursor-move select-none touch-none"
         >
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-      <div class="p-5 sm:p-6 overflow-y-auto">
-        ${bodyHtml}
+          <div class="flex items-center gap-2 min-w-0 pr-4">
+            <i data-lucide="grip-horizontal" class="w-4 h-4 text-gray-300 shrink-0 pointer-events-none hidden sm:block"></i>
+            <h2 class="text-base sm:text-lg font-bold text-charcoal truncate pointer-events-none">${escapeHtml(title)}</h2>
+          </div>
+          <button
+            type="button"
+            onpointerdown="event.stopPropagation()"
+            onclick="closeModal()"
+            aria-label="Modal schließen"
+            class="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-xl text-muted hover:text-charcoal hover:bg-surface transition-ui shrink-0 cursor-pointer"
+          >
+            <i data-lucide="x" class="w-5 h-5 pointer-events-none"></i>
+          </button>
+        </div>
+        <div class="p-5 sm:p-6 overflow-y-auto">
+          ${bodyHtml}
+        </div>
       </div>
     </div>
   `;
   refreshIcons();
+  attachModalDragHandlers();
   document.addEventListener('keydown', handleEscapeModal);
 }
 
@@ -3511,8 +3619,14 @@ function closeModal(): void {
     cleanupActiveSnapshotDrag(false);
     cleanupActiveSnapshotDrag = null;
   }
+  if (cleanupActiveModalDrag) {
+    cleanupActiveModalDrag();
+    cleanupActiveModalDrag = null;
+  }
   const root = document.getElementById('modal-root');
   if (!root) return;
+  modalDragOffset = { x: 0, y: 0 };
+  activeModalTitle = '';
   isVideoModalOpen = false;
   draftVideoSnapshots = [];
   draftVideoShotTypes = [];
@@ -3613,32 +3727,32 @@ function renderVideoModalSnapshots(): void {
               src="${snap.dataUrl}"
               alt="${escapeHtml(snap.caption || `Snapshot ${idx + 1}`)}"
               draggable="false"
-              class="w-full h-20 sm:h-24 object-cover rounded-lg bg-white border border-gray-200 select-none"
+              class="w-full h-16 sm:h-24 object-cover rounded-lg bg-white border border-gray-200 select-none"
             />
             <span
-              class="absolute top-1.5 left-1.5 w-5 h-5 rounded-md bg-charcoal/85 text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-sm pointer-events-none"
+              class="absolute top-1 left-1 w-4 h-4 sm:w-5 sm:h-5 rounded-md bg-charcoal/85 text-white text-[10px] sm:text-[11px] font-bold tabular-nums flex items-center justify-center shadow-sm pointer-events-none"
               aria-label="Position ${idx + 1}"
             >
               ${idx + 1}
             </span>
-            <div class="absolute top-1.5 right-1.5 flex items-center gap-1">
+            <div class="absolute top-1 right-1 flex items-center gap-0.5 sm:gap-1">
               <button
                 type="button"
                 onclick="openSnapshotLightbox('__draft__', ${idx})"
                 aria-label="Snapshot vergrößern"
                 title="Vergrößern"
-                class="w-6 h-6 rounded-full bg-charcoal/85 text-white hover:bg-forest flex items-center justify-center shadow-sm transition-ui cursor-pointer"
+                class="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-charcoal/85 text-white hover:bg-forest flex items-center justify-center shadow-sm transition-ui cursor-pointer"
               >
-                <i data-lucide="zoom-in" class="w-3 h-3 pointer-events-none"></i>
+                <i data-lucide="zoom-in" class="w-2.5 h-2.5 sm:w-3 sm:h-3 pointer-events-none"></i>
               </button>
               <button
                 type="button"
                 onclick="removeDraftSnapshot('${snap.id}')"
                 aria-label="Snapshot entfernen"
                 title="Entfernen"
-                class="w-6 h-6 rounded-full bg-charcoal/85 text-white hover:bg-red-600 flex items-center justify-center shadow-sm transition-ui cursor-pointer"
+                class="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-charcoal/85 text-white hover:bg-red-600 flex items-center justify-center shadow-sm transition-ui cursor-pointer"
               >
-                <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
+                <i data-lucide="x" class="w-3 h-3 sm:w-3.5 sm:h-3.5 pointer-events-none"></i>
               </button>
             </div>
           </div>
@@ -3647,8 +3761,8 @@ function renderVideoModalSnapshots(): void {
             autocomplete="off"
             value="${escapeHtml(snap.caption || '')}"
             oninput="updateDraftSnapshotCaption('${snap.id}', this.value)"
-            placeholder="z. B. Setup, Impact..."
-            class="w-full min-w-0 px-2 py-1 rounded-lg bg-white border border-gray-200 text-xs text-charcoal placeholder:text-muted focus:outline-none focus:border-forest"
+            placeholder="z. B. Setup..."
+            class="w-full min-w-0 px-1.5 sm:px-2 py-1 rounded-lg bg-white border border-gray-200 text-[11px] sm:text-xs text-charcoal placeholder:text-muted focus:outline-none focus:border-forest"
           />
           <div class="flex items-center justify-between gap-1 pt-0.5">
             <button
@@ -5569,7 +5683,7 @@ function openVideoModal(videoId: string | null = null, focusAnalysis = false): v
             </label>
           </div>
           <p class="text-[11px] text-muted">Auf dem Mac kannst du Screenshots im geöffneten Fenster auch direkt per <strong>Cmd + V</strong> einfügen.</p>
-          <div id="vid-snapshots-preview" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+          <div id="vid-snapshots-preview" class="grid grid-cols-3 gap-1.5 sm:gap-2"></div>
         </div>
 
         <!-- Verwandte Videos (max. 4) -->
