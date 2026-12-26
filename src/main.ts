@@ -121,7 +121,7 @@ const DEFAULT_VIDEO_CLUBS = [
   'Wedges',
   'Putter',
   'Course Management',
-  'Allgemein & Mental',
+  'Common Drills',
 ];
 
 const CURRENT_TAG_LISTS_VERSION = 3;
@@ -599,9 +599,14 @@ function buildGroupedConditionNames(names: string[]): Array<{ label: ConditionGr
 
 function normalizeVideoCategory(cat: string, validClubs: string[]): string {
   const trimmed = (cat || '').trim();
-  if (validClubs.includes(trimmed)) return trimmed;
-  if (trimmed === 'CM') return 'Course Management';
-  return validClubs.includes('Allgemein & Mental') ? 'Allgemein & Mental' : validClubs[0] || 'Allgemein & Mental';
+  const mapped =
+    trimmed === 'Allgemein & Mental' || trimmed === 'Alignment & Mental'
+      ? 'Common Drills'
+      : trimmed === 'CM'
+      ? 'Course Management'
+      : trimmed;
+  if (validClubs.includes(mapped)) return mapped;
+  return validClubs.includes('Common Drills') ? 'Common Drills' : validClubs[0] || 'Common Drills';
 }
 
 function isSafeImageDataUrl(url: unknown): url is string {
@@ -755,7 +760,19 @@ function normalizeState(snapshot: GolfGuruState): GolfGuruState {
   const videoClubs = shouldMigrateToV3
     ? [...DEFAULT_VIDEO_CLUBS]
     : Array.isArray(snapshot.videoClubs) && snapshot.videoClubs.length > 0
-    ? Array.from(new Set(snapshot.videoClubs.map((c) => String(c).trim()).filter(Boolean)))
+    ? Array.from(
+        new Set(
+          snapshot.videoClubs
+            .map((c) => {
+              const trimmed = String(c).trim();
+              if (trimmed === 'Allgemein & Mental' || trimmed === 'Alignment & Mental') {
+                return 'Common Drills';
+              }
+              return trimmed;
+            })
+            .filter(Boolean)
+        )
+      )
     : [...DEFAULT_VIDEO_CLUBS];
 
   const videoShotTypes = shouldMigrateToV3
@@ -1006,9 +1023,18 @@ async function loadCloudState(user: User): Promise<void> {
             typeof item !== 'object' ||
             !isConditionGroup((item as { group?: unknown }).group)
         );
+      const rawClubs = (row.data as { videoClubs?: unknown }).videoClubs;
+      const rawVideos = (row.data as { videos?: Array<{ category?: unknown }> }).videos;
+      const isLegacyCommonDrillsName = (val: unknown): boolean =>
+        typeof val === 'string' &&
+        (val.trim() === 'Allgemein & Mental' || val.trim() === 'Alignment & Mental');
+      const needsClubRenameMigration =
+        (Array.isArray(rawClubs) && rawClubs.some(isLegacyCommonDrillsName)) ||
+        (Array.isArray(rawVideos) && rawVideos.some((v) => isLegacyCommonDrillsName(v?.category)));
       const needsTagMigration =
         (row.data as Partial<GolfGuruState>).tagListsVersion !== CURRENT_TAG_LISTS_VERSION ||
-        needsConditionObjectMigration;
+        needsConditionObjectMigration ||
+        needsClubRenameMigration;
       state = normalizeState(row.data);
       writeLocalCache(state);
       if (needsTagMigration) {
@@ -4625,7 +4651,7 @@ function openTermsModal(
                       : isClubs
                       ? confirmUsageCount === 0
                         ? 'Dieser Schläger wird aktuell keinem Video zugewiesen.'
-                        : `Wird aktuell bei ${confirmUsageCount} ${confirmUsageCount === 1 ? 'Video' : 'Videos'} genutzt – diese werden beim Löschen auf „Allgemein & Mental“ (bzw. den ersten verbleibenden Schläger) umgestellt.`
+                        : `Wird aktuell bei ${confirmUsageCount} ${confirmUsageCount === 1 ? 'Video' : 'Videos'} genutzt – diese werden beim Löschen auf „Common Drills“ (bzw. den ersten verbleibenden Schläger) umgestellt.`
                       : confirmUsageCount === 0
                       ? 'Dieser Begriff wird aktuell in keinem Video verwendet.'
                       : `Wird aktuell in ${confirmUsageCount} ${confirmUsageCount === 1 ? 'Video' : 'Videos'} genutzt und dort ebenfalls entfernt.`
@@ -4898,7 +4924,7 @@ function removeTerm(activeTab: TermsModalTab, idx: number): void {
     state.videoPros = updated;
   } else if (activeTab === 'clubs') {
     state.videoClubs = updated;
-    const fallbackClub = updated.includes('Allgemein & Mental') ? 'Allgemein & Mental' : updated[0];
+    const fallbackClub = updated.includes('Common Drills') ? 'Common Drills' : updated[0];
     state.videos.forEach((v) => {
       if (v.category === target) {
         v.category = fallbackClub;
